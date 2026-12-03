@@ -10,6 +10,15 @@ import java.time.LocalDateTime;
 
 /**
  * Payload to update an activity. Only non-null fields are applied (partial update).
+ * <p>
+ * {@code formVersion} identifies the client's edit form. Clients built before the
+ * name and recurrence were persisted (every Android build up to December 2026,
+ * and browser tabs still running the old bundle) do not send it - and their edit
+ * form pre-fills "name" with the CATEGORY name and "recurrence" with the
+ * category's flag, because they never received the real values. Now that both are
+ * stored, taking those two fields from such a client would silently overwrite
+ * what the participant originally typed. So {@code name} and {@code recurrence}
+ * are applied only when {@code formVersion} is present ({@link #CURRENT_FORM_VERSION}).
  */
 public record UpdateActivityRequest(
         @NotNull(message = "Activity ID is required for update") Integer activityId,
@@ -24,6 +33,14 @@ public record UpdateActivityRequest(
         @Pattern(regexp = "^$|^[RrEe]$", message = "Recurrence must be R (routinary) or E (exceptional)")
         String recurrence,
         LocalDateTime startTime,
-        LocalDateTime endTime
+        LocalDateTime endTime,
+        Integer formVersion
 ) {
+    /** First form version whose edit screen shows the stored name and recurrence. */
+    public static final int CURRENT_FORM_VERSION = 2;
+
+    /** True when name / recurrence come from a form that displayed the real values. */
+    public boolean sendsTrustworthyNameAndRecurrence() {
+        return formVersion != null && formVersion >= CURRENT_FORM_VERSION;
+    }
 }

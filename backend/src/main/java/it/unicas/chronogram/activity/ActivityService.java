@@ -103,13 +103,16 @@ public class ActivityService {
         }
         // Same partial-update rule as the fields above: null means "not sent".
         // An empty string is a deliberate clear (the user emptied the notes).
-        if (req.name() != null) {
+        // Name and recurrence only from a form that showed the stored values:
+        // older clients send the category's name / flag here (see the DTO).
+        boolean trusted = req.sendsTrustworthyNameAndRecurrence();
+        if (trusted && req.name() != null) {
             activity.setName(trimToNull(req.name()));
         }
         if (req.details() != null) {
             activity.setDetails(trimToNull(req.details()));
         }
-        if (req.recurrence() != null) {
+        if (trusted && req.recurrence() != null) {
             activity.setRecurrence(normalizeRecurrence(req.recurrence()));
         }
         activity.setUpdatedAt(LocalDateTime.now());

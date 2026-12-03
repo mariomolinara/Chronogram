@@ -146,7 +146,7 @@ class ActivityServiceTest {
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // only duration is provided; the rest stay untouched
-        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null, null);
         activityService.update(55, req);
 
         assertThat(existing.getDurationMins()).isEqualTo(90);
@@ -179,12 +179,39 @@ class ActivityServiceTest {
 
         // details "" = the user cleared the notes; it must not be read as "not sent".
         UpdateActivityRequest req = new UpdateActivityRequest(200, null, null, null, null, null,
-                "Gym", "", "e", null, null);
+                "Gym", "", "e", null, null, 2);
         activityService.update(55, req);
 
         assertThat(existing.getName()).isEqualTo("Gym");
         assertThat(existing.getDetails()).isNull();
         assertThat(existing.getRecurrence()).isEqualTo("E");
+    }
+
+    /**
+     * Clients that predate the stored name (installed Android builds, stale
+     * browser tabs) pre-fill their edit form with the category name and the
+     * category's recurrence flag. Their update must not overwrite the real ones.
+     */
+    @Test
+    void updateFromALegacyFormKeepsStoredNameAndRecurrence() {
+        Activity existing = ownedActivity();
+        existing.setName("Team meeting");
+        existing.setDetails("Old notes");
+        existing.setRecurrence("E");
+        when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
+        when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // What the old edit form sends: name = category name, recurrence = category flag.
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 45, 1, null, null,
+                "Work", "New notes", "R", null, null, null);
+        activityService.update(55, req);
+
+        assertThat(existing.getName()).isEqualTo("Team meeting");
+        assertThat(existing.getRecurrence()).isEqualTo("E");
+        // Everything the old form really lets the user edit still applies.
+        assertThat(existing.getDetails()).isEqualTo("New notes");
+        assertThat(existing.getDurationMins()).isEqualTo(45);
+        assertThat(existing.getPleasantness()).isEqualTo(1);
     }
 
     @Test
@@ -196,7 +223,7 @@ class ActivityServiceTest {
         when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null, null);
         activityService.update(55, req);
 
         assertThat(existing.getName()).isEqualTo("Breakfast");
@@ -211,7 +238,7 @@ class ActivityServiceTest {
         when(activityTypeRepository.findById(9)).thenReturn(Optional.of(type(9)));
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, 9, null, null, null, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, 9, null, null, null, null, null, null, null, null, null, null);
         activityService.update(55, req);
 
         assertThat(existing.getActivityType().getId()).isEqualTo(9);
@@ -221,7 +248,7 @@ class ActivityServiceTest {
     void updateFailsWhenActivityNotOwned() {
         when(activityRepository.findByIdAndUserId(200, 77)).thenReturn(Optional.empty());
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.update(77, req))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(activityRepository, never()).save(any());
@@ -233,7 +260,7 @@ class ActivityServiceTest {
         when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
         when(activityTypeRepository.findById(999)).thenReturn(Optional.empty());
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, 999, null, null, null, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, 999, null, null, null, null, null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.update(55, req))
                 .isInstanceOf(ValidationException.class);
         verify(activityRepository, never()).save(any());
@@ -440,7 +467,7 @@ class ActivityServiceTest {
     }
 
     private UpdateActivityRequest updateTimes(Integer durationMins, LocalDateTime start, LocalDateTime end) {
-        return new UpdateActivityRequest(200, null, durationMins, null, null, null, null, null, null, start, end);
+        return new UpdateActivityRequest(200, null, durationMins, null, null, null, null, null, null, start, end, null);
     }
 
     @Test

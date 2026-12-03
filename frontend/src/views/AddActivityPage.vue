@@ -553,6 +553,7 @@ interface ActivityPayload {
   durationMins: number | null;
   startTime?: string;
   endTime?: string;
+  formVersion: number;
 }
 
 const router = useRouter();
@@ -1030,6 +1031,9 @@ async function handleMagicInput() {
  * (solo attività legacy) non si inviano affatto: l'update è parziale e lascia
  * gli orari null com'erano, e vale il campo in minuti.
  */
+/** Deve restare ≥ `UpdateActivityRequest.CURRENT_FORM_VERSION` del backend. */
+const FORM_VERSION = 2;
+
 function buildPayload(): ActivityPayload {
   const payload: ActivityPayload = {
     activityId: isEdit.value ? Number(route.query.id) : undefined,
@@ -1041,6 +1045,12 @@ function buildPayload(): ActivityPayload {
     costEuro: activity.costEuro,
     location: activity.location,
     durationMins: activity.durationMins,
+    // Dichiara al backend che questo form mostra nome e ricorrenza REALI
+    // dell'attività. I client precedenti non lo inviano e in modifica
+    // precompilavano "name" con il nome della categoria: per loro il backend
+    // ignora quei due campi, così non sovrascrivono ciò che il partecipante
+    // aveva scritto. Togliere questa riga disattiva la modifica del nome.
+    formVersion: FORM_VERSION,
   };
   const current = span.value;
   if (current.ok) {
