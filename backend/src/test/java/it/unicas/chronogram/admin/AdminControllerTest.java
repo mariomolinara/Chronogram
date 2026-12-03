@@ -1,12 +1,17 @@
 package it.unicas.chronogram.admin;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import it.unicas.chronogram.admin.dto.AdminActivityFiltersResponse;
+import it.unicas.chronogram.admin.dto.AdminActivityPageResponse;
+import it.unicas.chronogram.admin.dto.AdminActivityResponse;
 import it.unicas.chronogram.admin.dto.AdminStatsResponse;
 import it.unicas.chronogram.admin.dto.AdminUserPageResponse;
 import it.unicas.chronogram.admin.dto.AdminUserResponse;
 import it.unicas.chronogram.common.GlobalExceptionHandler;
+import it.unicas.chronogram.common.exception.ApiExceptions.ValidationException;
 import it.unicas.chronogram.domain.AccountStatus;
 import it.unicas.chronogram.domain.Role;
+import it.unicas.chronogram.repository.ActivityFilter;
 import it.unicas.chronogram.repository.UserAuthRepository;
 import it.unicas.chronogram.security.AuthPrincipal;
 import it.unicas.chronogram.security.JwtService;
@@ -21,6 +26,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.Authentication;
 import org.springframework.test.web.servlet.MockMvc;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -82,7 +88,7 @@ class AdminControllerTest {
 
     @Test
     void activitiesExportIsServedAsADownloadableCsv() throws Exception {
-        when(adminService.exportActivitiesCsv()).thenReturn("activity_id,user_id\r\n9,42\r\n");
+        when(adminService.exportActivitiesCsv(ActivityFilter.none())).thenReturn("activity_id,user_id\r\n9,42\r\n");
 
         mockMvc.perform(get("/api/admin/export/activities.csv").with(authentication(admin())))
                 .andExpect(status().isOk())
@@ -221,5 +227,144 @@ class AdminControllerTest {
                 .andExpect(jsonPath("$.success").value(true));
 
         verify(adminUserService).delete(1, 7, "Withdrawn");
+    }
+
+    // ---- researcher data view ----
+
+    private AdminActivityPageResponse onePage() {
+        AdminActivityResponse item = new AdminActivityResponse(
+                9, 42, LocalDate.of(2026, 8, 1),
+                LocalDateTime.of(2026, 8, 1, 22, 30), LocalDateTime.of(2026, 8, 2, 0, 15), 105,
+                8, "Sleep/Rest", "Sleep", "Long night", "R", 1, "Home", "0.00",
+                LocalDateTime.of(2026, 8, 2, 7, 0));
+        return new AdminActivityPageResponse(List.of(item), 0, 50, 1, 1,
+                new AdminActivityPageResponse.Summary(1, 1, 105, "0.00", 1.0));
+    }
+
+    @Test
+    void activitiesBindEveryFilterSortAndPagingParameter() throws Exception {
+        ActivityFilter expected = new ActivityFilter(42, LocalDate.of(2026, 8, 1), LocalDate.of(2026, 8, 31),
+                8, -1, 3, new BigDecimal("0.50"), new BigDecimal("20"), "sleep");
+        when(adminService.listActivities(eq(expected), eq("pleasantness"), eq("asc"), eq(2), eq(25)))
+                .thenReturn(onePage());
+
+        mockMvc.perform(get("/api/admin/activities")
+                        .param("userId", "42").param("from", "2026-08-01").param("to", "2026-08-31")
+                        .param("activityTypeId", "8").param("pleasantnessMin", "-1").param("pleasantnessMax", "3")
+                        .param("costMin", "0.50").param("costMax", "20").param("q", "sleep")
+                        .param("sort", "pleasantness").param("dir", "asc").param("page", "2").param("size", "25")
+                        .with(authentication(admin())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true));
+
+        verify(adminService).listActivities(eq(expected), eq("pleasantness"), eq("asc"), eq(2), eq(25));
+    }
+
+    @Test
+    void activitiesReturnTheDocumentedShapeWithoutAnyEmail() throws Exception {
+        when(adminService.listActivities(eq(ActivityFilter.none()), eq(null), eq(null), eq(null), eq(null)))
+                .thenReturn(onePage());
+
+        mockMvc.perform(get("/api/admin/activities").with(authentication(admin())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.items[0].activityId").value(9))
+                .andExpect(jsonPath("$.data.items[0].userId").value(42))
+                .andExpect(jsonPath("$.data.items[0].activityDate").value("2026-08-01"))
+                .andExpect(jsonPath("$.data.items[0].startTime").value("2026-08-01T22:30:00"))
+                .andExpect(jsonPath("$.data.items[0].endTime").value("2026-08-02T00:15:00"))
+                .andExpect(jsonPath("$.data.items[0].durationMins").value(105))
+                .andExpect(jsonPath("$.data.items[0].activityTypeId").value(8))
+                .andExpect(jsonPath("$.data.items[0].activityTypeName").value("Sleep/Rest"))
+                .andExpect(jsonPath("$.data.items[0].name").value("Sleep"))
+                .andExpect(jsonPath("$.data.items[0].details").value("Long night"))
+                .andExpect(jsonPath("$.data.items[0].recurrence").value("R"))
+                .andExpect(jsonPath("$.data.items[0].pleasantness").value(1))
+                .andExpect(jsonPath("$.data.items[0].location").value("Home"))
+                .andExpect(jsonPath("$.data.items[0].costEuro").value("0.00"))
+                .andExpect(jsonPath("$.data.items[0].createdAt").value("2026-08-02T07:00:00"))
+                .andExpect(jsonPath("$.data.items[0].email").doesNotExist())
+                .andExpect(jsonPath("$.data.page").value(0))
+                .andExpect(jsonPath("$.data.size").value(50))
+                .andExpect(jsonPath("$.data.totalItems").value(1))
+                .andExpect(jsonPath("$.data.totalPages").value(1))
+                .andExpect(jsonPath("$.data.summary.totalActivities").value(1))
+                .andExpect(jsonPath("$.data.summary.participants").value(1))
+                .andExpect(jsonPath("$.data.summary.totalMinutes").value(105))
+                .andExpect(jsonPath("$.data.summary.totalCostEuro").value("0.00"))
+                .andExpect(jsonPath("$.data.summary.averagePleasantness").value(1.0))
+                .andExpect(result -> {
+                    if (result.getResponse().getContentAsString().contains("@")) {
+                        throw new AssertionError("The data view must never carry an email");
+                    }
+                });
+    }
+
+    @Test
+    void activitiesRejectAMalformedDateWith400() throws Exception {
+        mockMvc.perform(get("/api/admin/activities").param("from", "31-07-2026").with(authentication(admin())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false))
+                .andExpect(jsonPath("$.message").value("Invalid value for parameter 'from'."));
+
+        verify(adminService, never()).listActivities(any(), any(), any(), any(), any());
+    }
+
+    @Test
+    void activitiesRejectANonNumericFilterWith400() throws Exception {
+        mockMvc.perform(get("/api/admin/activities").param("costMin", "cheap").with(authentication(admin())))
+                .andExpect(status().isBadRequest());
+        mockMvc.perform(get("/api/admin/activities").param("userId", "ada").with(authentication(admin())))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
+    void activitiesMapServiceValidationErrorsTo400() throws Exception {
+        when(adminService.listActivities(any(), eq("email"), any(), any(), any()))
+                .thenThrow(new ValidationException("Invalid sort field 'email'."));
+
+        mockMvc.perform(get("/api/admin/activities").param("sort", "email").with(authentication(admin())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("Invalid sort field 'email'."));
+    }
+
+    @Test
+    void activityFiltersReturnParticipantsAndCategories() throws Exception {
+        when(adminService.activityFilters()).thenReturn(new AdminActivityFiltersResponse(
+                List.of(new AdminActivityFiltersResponse.Participant(7, 12)),
+                List.of(new AdminActivityFiltersResponse.ActivityTypeOption(8, "Sleep/Rest"))));
+
+        mockMvc.perform(get("/api/admin/activities/filters").with(authentication(admin())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.participants[0].userId").value(7))
+                .andExpect(jsonPath("$.data.participants[0].activityCount").value(12))
+                .andExpect(jsonPath("$.data.activityTypes[0].activityTypeId").value(8))
+                .andExpect(jsonPath("$.data.activityTypes[0].name").value("Sleep/Rest"));
+    }
+
+    @Test
+    void activitiesExportPassesTheFiltersThrough() throws Exception {
+        ActivityFilter expected = new ActivityFilter(42, LocalDate.of(2026, 8, 1), null,
+                null, null, null, null, null, "gym");
+        when(adminService.exportActivitiesCsv(expected)).thenReturn("activity_id\r\n");
+
+        mockMvc.perform(get("/api/admin/export/activities.csv")
+                        .param("userId", "42").param("from", "2026-08-01").param("q", "gym")
+                        // Sort and paging are not export parameters: ignored.
+                        .param("sort", "userId").param("page", "3")
+                        .with(authentication(admin())))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith("text/csv"));
+
+        verify(adminService).exportActivitiesCsv(expected);
+    }
+
+    @Test
+    void activitiesExportWithoutParametersExportsEverything() throws Exception {
+        when(adminService.exportActivitiesCsv(ActivityFilter.none())).thenReturn("activity_id\r\n");
+
+        mockMvc.perform(get("/api/admin/export/activities.csv").with(authentication(admin())))
+                .andExpect(status().isOk());
+
+        verify(adminService).exportActivitiesCsv(ActivityFilter.none());
     }
 }

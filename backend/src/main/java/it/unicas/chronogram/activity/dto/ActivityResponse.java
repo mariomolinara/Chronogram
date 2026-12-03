@@ -29,7 +29,9 @@ public record ActivityResponse(
         @JsonProperty("isRoutinary") Boolean isRoutinary,
         String name,
         String details,
-        String recurrence
+        String recurrence,
+        LocalDateTime startTime,
+        LocalDateTime endTime
 ) {
 
     public static ActivityResponse from(Activity a) {
@@ -51,7 +53,9 @@ public record ActivityResponse(
                 type != null ? type.getRoutinary() : null,
                 a.getName(),
                 a.getDetails(),
-                a.getRecurrence()
+                a.getRecurrence(),
+                a.getStartTime(),
+                a.getEndTime()
         );
     }
 }

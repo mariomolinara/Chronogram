@@ -2,6 +2,7 @@ package it.unicas.chronogram.repository;
 
 import it.unicas.chronogram.domain.Activity;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.JpaSpecificationExecutor;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -10,7 +11,14 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
-public interface ActivityRepository extends JpaRepository<Activity, Integer> {
+/**
+ * Activity persistence. Besides the derived queries it is a
+ * {@link JpaSpecificationExecutor}: the researcher's filtered list, its summary
+ * and the filtered CSV export all go through the same
+ * {@link ActivitySpecifications#matching} so that they can never disagree.
+ */
+public interface ActivityRepository extends JpaRepository<Activity, Integer>,
+        JpaSpecificationExecutor<Activity>, ActivityRepositoryCustom {
 
     List<Activity> findByUserIdAndActivityDateOrderByCreatedAtAsc(Integer userId, LocalDate activityDate);
 
@@ -30,8 +38,25 @@ public interface ActivityRepository extends JpaRepository<Activity, Integer> {
             """)
     List<DailyCount> countPerDaySince(@Param("from") LocalDate from);
 
-    /** Every activity, oldest first, for the CSV export. */
-    List<Activity> findAllByOrderByActivityDateAscIdAsc();
+    /**
+     * The user's latest named activities, newest first, from which the
+     * "recent activities" shortcuts are de-duplicated. Bounded so that a
+     * long-time participant does not load their whole history.
+     */
+    List<Activity> findTop200ByUserIdAndNameIsNotNullOrderByCreatedAtDescIdDesc(Integer userId);
+
+    /**
+     * Every user who logged at least one activity, ascending id, with how much
+     * they logged - the participant picker of the researcher's data view. Same
+     * shape as {@link #summariseByUserIds(Collection)}, without the id filter.
+     */
+    @Query("""
+            SELECT a.userId AS userId, COUNT(a) AS total, MAX(a.activityDate) AS lastDay
+            FROM Activity a
+            GROUP BY a.userId
+            ORDER BY a.userId
+            """)
+    List<UserActivitySummary> summariseAllUsers();
 
     /**
      * How much each of the given users has logged, and when they last did.

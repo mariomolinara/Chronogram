@@ -151,10 +151,13 @@ hours does not require your credentials again.
 Home is **today's diary**. From top to bottom it shows:
 
 - your name;
-- today's date;
-- the **timeline** of the activities recorded today, each with the time it was
-  recorded on the left, a coloured dot for its category, and a card with the
-  activity type, any details, the location and the cost.
+- the selected date, with arrows to move to the **previous / next day** (never
+  into the future) and a shortcut back to today;
+- the **timeline** of that day's activities in order of start time, each with its
+  start time on the left, a coloured dot for its category, and a card with the
+  activity name, its category, the time range and duration (e.g. «10:00–11:00 · 1 h»),
+  any details, the location and the cost. Activities recorded before start/end
+  times existed show the time they were *logged* instead, marked as such.
 
 If there is nothing yet you see «No activities for today» and a button to add your
 first one. If loading fails you see «Couldn't load your activities» with a **Retry**
@@ -178,13 +181,18 @@ form opens.
 | Field | Required | Values |
 |---|---|---|
 | **Name of Activity** | Yes | Free text: what the activity is called |
-| **Duration (minutes)** | Yes | From 1 to 1440 minutes (1440 = 24 hours) |
+| **Date** | Yes | The day the activity started. Today by default, or the day selected on Home; future dates are not allowed |
+| **Start time / End time** | Yes | When the activity actually started and ended. The duration is computed automatically. An end time earlier than the start means the activity ended the following day (e.g. sleep 23:00–07:00) |
 | Details | No | Extra notes, up to 400 characters |
 | **Type of activity** | Yes | One of the predefined categories (see below) |
 | Pleasantness | No | From −3 to +3, with the − and + buttons. Each value is shown with its emotion word — Pain (−3), Sorrow (−2), Discomfort (−1), Boredom (0), Relief (+1), Pleasure (+2), Joy (+3). Defaults to Boredom (0) |
 | **Recurrence** | Yes | *Routinary (R)* = habitual · *Exceptional (E)* = one-off |
 | Cost (€) | No | What it cost |
 | Location | No | At home / At work / Outside / Other |
+
+Above the form, **Log again** lists the activities you recorded recently: tapping
+one fills in its name, category, recurrence, location, details and cost, so that
+only the times and the pleasantness remain to be entered.
 
 **Available categories:** Work, Study, Leisure, Exercise, Food, Hygiene, Commute,
 Sleep/Rest, Shopping, Household/Chores, Other.
@@ -421,6 +429,18 @@ correct it and retry without starting over.
 
 ## 2.5 Exporting data
 
+### Browsing the data online
+
+**Browse activities** on the dashboard opens the **data view** (`/admin/data`): every
+recorded activity in a table, without downloading anything. It can be filtered by
+participant, date range, category, pleasantness, cost and free text, sorted by
+clicking the column headers, and paged. A summary row shows, for the current
+filters, the number of activities and participants, total time, total cost and
+average pleasantness. **Export CSV (current filters)** downloads exactly the rows
+being shown. Participants appear by numeric id only, as in the CSV.
+
+### CSV files
+
 The dashboard's **Export data** section downloads two CSV files.
 
 ### Activities CSV (`chronogram-activities.csv`)
@@ -431,8 +451,12 @@ email.
 ```
 activity_id, user_id, activity_date, activity_type,
 duration_mins, pleasantness, location, cost_euro, created_at,
-activity_name, details, recurrence
+activity_name, details, recurrence, start_time, end_time
 ```
+
+`start_time` and `end_time` are the participant's local times; they are empty for
+activities logged before they were introduced (3 December 2026) and for those
+entered from an app version that predates them.
 
 `activity_name` and `details` are the free text typed by the participant;
 `recurrence` is `R` (routinary) or `E` (exceptional). These three columns are

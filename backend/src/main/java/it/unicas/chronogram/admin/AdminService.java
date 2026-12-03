@@ -1,5 +1,8 @@
 package it.unicas.chronogram.admin;
 
+import it.unicas.chronogram.admin.dto.AdminActivityFiltersResponse;
+import it.unicas.chronogram.admin.dto.AdminActivityPageResponse;
+import it.unicas.chronogram.admin.dto.AdminActivityResponse;
 import it.unicas.chronogram.admin.dto.AdminStatsResponse;
 import it.unicas.chronogram.admin.dto.UpdateAdminCredentialsRequest;
 import it.unicas.chronogram.common.exception.ApiExceptions.ResourceNotFoundException;
@@ -9,22 +12,35 @@ import it.unicas.chronogram.domain.Activity;
 import it.unicas.chronogram.domain.Role;
 import it.unicas.chronogram.domain.UserAuth;
 import it.unicas.chronogram.domain.UserProfile;
+import it.unicas.chronogram.repository.ActivityFilter;
 import it.unicas.chronogram.repository.ActivityRepository;
+import it.unicas.chronogram.repository.ActivityRepositoryCustom;
+import it.unicas.chronogram.repository.ActivitySpecifications;
+import it.unicas.chronogram.repository.ActivityTypeRepository;
 import it.unicas.chronogram.repository.DailyCount;
 import it.unicas.chronogram.repository.LoginEventRepository;
 import it.unicas.chronogram.repository.UserAuthRepository;
 import it.unicas.chronogram.repository.UserProfileRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.data.domain.Page;
+import org.springframework.data.domain.PageRequest;
+import org.springframework.data.domain.Sort;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -39,9 +55,29 @@ public class AdminService {
     private static final Logger log = LoggerFactory.getLogger(AdminService.class);
     private static final int RECENT_ACTIVITY_DAYS = 7;
 
+    static final String DEFAULT_ACTIVITY_SORT = "activityDate";
+    static final int DEFAULT_ACTIVITY_PAGE_SIZE = 50;
+    static final int MAX_ACTIVITY_PAGE_SIZE = 200;
+
+    /**
+     * Public sort keys of the data view mapped to entity properties. A closed
+     * list: the key is client input and must never reach the query unchecked.
+     * {@code activityType} sorts by category name, which is what a reader expects.
+     */
+    static final Map<String, String> ACTIVITY_SORT_FIELDS = orderedMap(
+            "activityDate", "activityDate",
+            "startTime", "startTime",
+            "userId", "userId",
+            "activityType", "activityType.name",
+            "durationMins", "durationMins",
+            "pleasantness", "pleasantness",
+            "costEuro", "costEuro",
+            "createdAt", "createdAt");
+
     private final UserAuthRepository userAuthRepository;
     private final UserProfileRepository userProfileRepository;
     private final ActivityRepository activityRepository;
+    private final ActivityTypeRepository activityTypeRepository;
     private final LoginEventRepository loginEventRepository;
     private final PasswordEncoder passwordEncoder;
     private final ChronogramProperties properties;
@@ -49,12 +85,14 @@ public class AdminService {
     public AdminService(UserAuthRepository userAuthRepository,
                         UserProfileRepository userProfileRepository,
                         ActivityRepository activityRepository,
+                        ActivityTypeRepository activityTypeRepository,
                         LoginEventRepository loginEventRepository,
                         PasswordEncoder passwordEncoder,
                         ChronogramProperties properties) {
         this.userAuthRepository = userAuthRepository;
         this.userProfileRepository = userProfileRepository;
         this.activityRepository = activityRepository;
+        this.activityTypeRepository = activityTypeRepository;
         this.loginEventRepository = loginEventRepository;
         this.passwordEncoder = passwordEncoder;
         this.properties = properties;
@@ -124,16 +162,24 @@ public class AdminService {
      * {@code activity_name} and {@code details} are free text typed by the
      * participant and may therefore contain personal references: the file is
      * pseudonymised, not anonymous. New columns are appended after the original
-     * ones so that scripts reading the export by position keep working.
+     * ones so that scripts reading the export by position keep working
+     * ({@code start_time} / {@code end_time} last, empty for activities logged
+     * with a duration only).
+     * <p>
+     * {@code filter} restricts the rows exactly as in {@link #listActivities};
+     * {@link ActivityFilter#none()} exports everything.
      */
     @Transactional(readOnly = true)
-    public String exportActivitiesCsv() {
+    public String exportActivitiesCsv(ActivityFilter filter) {
+        validate(filter);
         CsvWriter csv = new CsvWriter(List.of(
                 "activity_id", "user_id", "activity_date", "activity_type",
                 "duration_mins", "pleasantness", "location", "cost_euro", "created_at",
-                "activity_name", "details", "recurrence"));
+                "activity_name", "details", "recurrence", "start_time", "end_time"));
 
-        for (Activity activity : activityRepository.findAllByOrderByActivityDateAscIdAsc()) {
+        // Same order as before filters existed, so an unfiltered export is unchanged.
+        Sort order = Sort.by(Sort.Order.asc("activityDate"), Sort.Order.asc("id"));
+        for (Activity activity : activityRepository.findAll(ActivitySpecifications.matching(filter), order)) {
             csv.writeRow(
                     activity.getId(),
                     activity.getUserId(),
@@ -146,9 +192,95 @@ public class AdminService {
                     activity.getCreatedAt(),
                     activity.getName(),
                     activity.getDetails(),
-                    activity.getRecurrence());
+                    activity.getRecurrence(),
+                    activity.getStartTime(),
+                    activity.getEndTime());
         }
         return csv.toCsv();
+    }
+
+    // ---- researcher data view ----
+
+    /**
+     * One page of activities matching {@code filter}, plus totals over the whole
+     * filtered set. List, totals and CSV export share
+     * {@link ActivitySpecifications#matching}, so they always describe the same rows.
+     *
+     * @param sort one of {@link #ACTIVITY_SORT_FIELDS}' keys, default activityDate
+     * @param dir  asc or desc, default desc
+     */
+    @Transactional(readOnly = true)
+    public AdminActivityPageResponse listActivities(ActivityFilter filter, String sort, String dir,
+                                                    Integer page, Integer size) {
+        validate(filter);
+        String sortKey = StringUtils.hasText(sort) ? sort.trim() : DEFAULT_ACTIVITY_SORT;
+        String property = ACTIVITY_SORT_FIELDS.get(sortKey);
+        if (property == null) {
+            throw new ValidationException("Invalid sort field '" + sortKey + "'. Allowed: "
+                    + String.join(", ", ACTIVITY_SORT_FIELDS.keySet()) + ".");
+        }
+        Sort.Direction direction = parseDirection(dir);
+        int pageIndex = page == null || page < 0 ? 0 : page;
+        int pageSize = size == null ? DEFAULT_ACTIVITY_PAGE_SIZE
+                : Math.max(1, Math.min(size, MAX_ACTIVITY_PAGE_SIZE));
+
+        // Secondary order on id: without it rows that tie on the primary key
+        // (same day, same user...) could move between pages from one call to the next.
+        Sort order = Sort.by(new Sort.Order(direction, property), new Sort.Order(direction, "id"));
+        Specification<Activity> spec = ActivitySpecifications.matching(filter);
+
+        Page<Activity> result = activityRepository.findAll(spec, PageRequest.of(pageIndex, pageSize, order));
+        List<AdminActivityResponse> items = result.getContent().stream()
+                .map(AdminActivityResponse::from)
+                .toList();
+
+        return new AdminActivityPageResponse(items, pageIndex, pageSize,
+                result.getTotalElements(), result.getTotalPages(),
+                toSummary(activityRepository.summarise(spec)));
+    }
+
+    /** Options for the filter controls of the data view. */
+    @Transactional(readOnly = true)
+    public AdminActivityFiltersResponse activityFilters() {
+        List<AdminActivityFiltersResponse.Participant> participants = activityRepository.summariseAllUsers()
+                .stream()
+                .map(s -> new AdminActivityFiltersResponse.Participant(s.getUserId(), s.getTotal()))
+                .toList();
+        List<AdminActivityFiltersResponse.ActivityTypeOption> types = activityTypeRepository.findAllByOrderByNameAsc()
+                .stream()
+                .map(t -> new AdminActivityFiltersResponse.ActivityTypeOption(t.getId(), t.getName()))
+                .toList();
+        return new AdminActivityFiltersResponse(participants, types);
+    }
+
+    private static void validate(ActivityFilter filter) {
+        if (filter != null && filter.from() != null && filter.to() != null && filter.from().isAfter(filter.to())) {
+            throw new ValidationException("'from' must not be after 'to'.");
+        }
+    }
+
+    private static Sort.Direction parseDirection(String dir) {
+        if (!StringUtils.hasText(dir)) {
+            return Sort.Direction.DESC;
+        }
+        return switch (dir.trim().toLowerCase(Locale.ROOT)) {
+            case "asc" -> Sort.Direction.ASC;
+            case "desc" -> Sort.Direction.DESC;
+            default -> throw new ValidationException("Invalid sort direction '" + dir.trim() + "'. Allowed: asc, desc.");
+        };
+    }
+
+    private static AdminActivityPageResponse.Summary toSummary(ActivityRepositoryCustom.ActivityTotals totals) {
+        BigDecimal cost = totals.totalCostEuro() == null
+                ? BigDecimal.ZERO.setScale(2)
+                : totals.totalCostEuro();
+        return new AdminActivityPageResponse.Summary(
+                totals.activities(),
+                totals.participants(),
+                totals.totalMinutes() == null ? 0L : totals.totalMinutes(),
+                cost.toPlainString(),
+                // No activities, or none with a pleasantness: nothing to average.
+                totals.activities() == 0 ? null : totals.averagePleasantness());
     }
 
     /**
@@ -237,6 +369,14 @@ public class AdminService {
         log.info("Administrator {} updated its credentials (emailChanged={}, passwordChanged={}).",
                 admin.getEmail(), emailChanged, newPassword != null);
         return emailChanged;
+    }
+
+    private static Map<String, String> orderedMap(String... keyValues) {
+        Map<String, String> map = new LinkedHashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) {
+            map.put(keyValues[i], keyValues[i + 1]);
+        }
+        return Collections.unmodifiableMap(map);
     }
 
     private static String trimToNull(String value) {

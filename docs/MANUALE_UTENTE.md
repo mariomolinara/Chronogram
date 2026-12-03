@@ -159,10 +159,14 @@ sessione è conservata sul dispositivo, quindi chiudendo e riaprendo l'app entro
 La Home è il **diario della giornata corrente**. Mostra, dall'alto verso il basso:
 
 - il proprio nome;
-- la data di oggi;
-- la **timeline** delle attività registrate oggi, ciascuna con l'orario di
-  registrazione a sinistra, un punto colorato in base alla categoria e una scheda
-  con il tipo di attività, gli eventuali dettagli, il luogo e il costo.
+- la data selezionata, con le frecce per passare al **giorno precedente /
+  successivo** (mai nel futuro) e un collegamento per tornare a oggi;
+- la **timeline** delle attività di quel giorno in ordine di inizio, ciascuna con
+  l'ora di inizio a sinistra, un punto colorato in base alla categoria e una scheda
+  con il nome dell'attività, la categoria, l'intervallo orario e la durata
+  (es. «10:00–11:00 · 1 h»), gli eventuali dettagli, il luogo e il costo. Le
+  attività registrate prima dell'introduzione degli orari mostrano invece l'ora in
+  cui sono state *inserite*, segnalata come tale.
 
 Se non c'è ancora nulla, compare «No activities for today» con un pulsante per
 inserire la prima attività. Se il caricamento fallisce compare «Couldn't load your
@@ -186,13 +190,18 @@ modulo **«New Activity»**.
 | Campo | Obbligatorio | Valori |
 |---|---|---|
 | **Name of Activity** | Sì | Testo libero: come si chiama l'attività |
-| **Duration (minutes)** | Sì | Da 1 a 1440 minuti (1440 = 24 ore) |
+| **Date** | Sì | Il giorno in cui l'attività è iniziata. Predefinito oggi, o il giorno selezionato nella Home; non sono ammesse date future |
+| **Start time / End time** | Sì | Quando l'attività è realmente iniziata e finita. La durata è calcolata automaticamente. Un'ora di fine precedente all'inizio indica che l'attività è terminata il giorno dopo (es. sonno 23:00–07:00) |
 | Details | No | Note aggiuntive, fino a 400 caratteri |
 | **Type of activity** | Sì | Una delle categorie predefinite (vedi sotto) |
 | Pleasantness | No | Da −3 a +3, con i pulsanti − e +. Ogni valore è mostrato con la parola corrispondente — Pain (−3), Sorrow (−2), Discomfort (−1), Boredom (0), Relief (+1), Pleasure (+2), Joy (+3). Predefinito Boredom (0) |
 | **Recurrence** | Sì | *Routinary (R)* = abituale · *Exceptional (E)* = eccezionale |
 | Cost (€) | No | Spesa sostenuta |
 | Location | No | At home / At work / Outside / Other |
+
+Sopra il modulo, **«Log again»** elenca le attività registrate di recente:
+toccandone una si compilano nome, categoria, ricorrenza, luogo, dettagli e costo,
+così restano da inserire solo gli orari e la pleasantness.
 
 **Categorie disponibili:** Work (lavoro), Study (studio), Leisure (tempo libero),
 Exercise (sport e attività fisica), Food (pasti), Hygiene (cura della persona),
@@ -439,6 +448,19 @@ poter correggere e riprovare senza ricominciare.
 
 ## 2.5 Esportazione dei dati
 
+### Consultazione online dei dati
+
+**«Browse activities»** nella dashboard apre la **vista dati** (`/admin/data`):
+tutte le attività registrate in una tabella, senza scaricare nulla. Si può filtrare
+per partecipante, intervallo di date, categoria, pleasantness, costo e testo libero,
+ordinare cliccando sulle intestazioni di colonna e scorrere le pagine. Una riga di
+riepilogo mostra, per i filtri attivi, numero di attività e di partecipanti, tempo
+totale, costo totale e pleasantness media. **«Export CSV (current filters)»**
+scarica esattamente le righe mostrate. I partecipanti compaiono solo con l'id
+numerico, come nel CSV.
+
+### File CSV
+
 Nella sezione **«Export data»** della dashboard si scaricano due file CSV.
 
 ### Activities CSV (`chronogram-activities.csv`)
@@ -449,8 +471,12 @@ non con l'email.
 ```
 activity_id, user_id, activity_date, activity_type,
 duration_mins, pleasantness, location, cost_euro, created_at,
-activity_name, details, recurrence
+activity_name, details, recurrence, start_time, end_time
 ```
+
+`start_time` ed `end_time` sono gli orari locali del partecipante; sono vuoti per
+le attività registrate prima della loro introduzione (3 dicembre 2026) e per
+quelle inserite da una versione dell'app precedente.
 
 `activity_name` e `details` sono il testo libero scritto dal partecipante;
 `recurrence` vale `R` (routinaria) o `E` (eccezionale). Queste tre colonne sono

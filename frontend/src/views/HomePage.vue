@@ -24,9 +24,42 @@
       </div>
 
       <div class="time-diary-page">
-        <div class="current-date-display">
-          <h3>{{ formattedCurrentDate }}</h3>
-        </div>
+        <!-- Navigazione per giorno: niente futuro, "Today" per tornare a oggi
+             senza dover contare i tap all'indietro. -->
+        <nav class="day-nav" aria-label="Choose the day">
+          <ion-button
+              fill="clear"
+              class="tap-target day-nav-btn"
+              aria-label="Previous day"
+              @click="shiftDay(-1)"
+          >
+            <ion-icon slot="icon-only" :icon="chevronBackOutline" aria-hidden="true" />
+          </ion-button>
+
+          <div class="current-date-display">
+            <h3 aria-live="polite">{{ formattedCurrentDate }}</h3>
+            <span v-if="isToday" class="today-tag">Today</span>
+            <ion-button
+                v-else
+                fill="outline"
+                size="small"
+                class="today-btn"
+                @click="goToToday"
+            >
+              Back to today
+            </ion-button>
+          </div>
+
+          <ion-button
+              fill="clear"
+              class="tap-target day-nav-btn"
+              aria-label="Next day"
+              :disabled="isToday"
+              @click="shiftDay(1)"
+          >
+            <ion-icon slot="icon-only" :icon="chevronForwardOutline" aria-hidden="true" />
+          </ion-button>
+        </nav>
 
         <div class="timeline-container">
           <transition-group name="activity" tag="div">
@@ -36,7 +69,16 @@
                 class="activity-row"
                 :style="{ '--stripe-color': categoryColors[a.activityTypeName] || 'var(--surface2)' }"
             >
-              <div class="time-label">{{ formatTime(a.createdAt) }}</div>
+              <!-- Ora d'inizio. Le attività legacy non l'hanno: si mostra l'ora
+                   di registrazione, in corsivo e con la didascalia "logged",
+                   perché non venga scambiata per l'inizio. -->
+              <div v-if="a.startTime" class="time-label">
+                <span class="sr-only">Started at </span>{{ timeOf(a.startTime) }}
+              </div>
+              <div v-else class="time-label time-label--logged">
+                <span class="logged-caption" aria-hidden="true">logged</span>
+                <span class="sr-only">Logged at </span>{{ formatTime(a.createdAt) }}
+              </div>
               <div
                   class="timeline-dot"
                   :style="{ background: categoryColors[a.activityTypeName] || 'var(--surface2)' }"
@@ -49,8 +91,13 @@
               >
                 <ion-card-content>
                   <div class="action-buttons">
-                    <ion-button fill="clear" size="small" @click.stop="confirmDelete(a.activityId)">
-                      <ion-icon :icon="trashBinOutline" color="danger" />
+                    <ion-button
+                        fill="clear"
+                        size="small"
+                        :aria-label="`Delete ${activityTitle(a)}`"
+                        @click.stop="confirmDelete(a.activityId)"
+                    >
+                      <ion-icon :icon="trashBinOutline" color="danger" aria-hidden="true" />
                     </ion-button>
                   </div>
 
@@ -59,7 +106,15 @@
                        venisse salvato ne sono prive: lì resta la categoria. -->
                   <strong>{{ a.name || a.activityTypeName }}</strong>
                   <span v-if="a.name" class="activity-type-tag">{{ a.activityTypeName }}</span>
-                  <p v-if="a.durationMins" class="activity-meta">{{ formatDuration(a.durationMins) }}</p>
+                  <p v-if="a.startTime && a.endTime" class="activity-meta">
+                    {{ formatTimeRange(a.startTime, a.endTime) }}<template v-if="a.durationMins">
+                      · {{ formatDuration(a.durationMins) }}</template>
+                    <span v-if="endsOnLaterDay(a.startTime, a.endTime)" class="next-day-tag">
+                      <span aria-hidden="true">+1 day</span>
+                      <span class="sr-only">, ends the next day</span>
+                    </span>
+                  </p>
+                  <p v-else-if="a.durationMins" class="activity-meta">{{ formatDuration(a.durationMins) }}</p>
                   <p v-if="a.details" class="activity-details">{{ a.details }}</p>
                   <p v-if="a.location">Location: {{ a.location }}</p>
                   <p v-if="a.costEuro">Cost: €{{ a.costEuro }}</p>
@@ -94,8 +149,10 @@
           <!-- Empty state -->
           <div v-else-if="activities.length === 0" class="state-block">
             <ion-icon :icon="calendarClearOutline" aria-hidden="true" />
-            <ion-text>No activities for today.</ion-text>
-            <ion-button fill="outline" size="small" @click="addActivity">Add your first activity</ion-button>
+            <ion-text>{{ isToday ? 'No activities for today.' : `No activities on ${formattedCurrentDate}.` }}</ion-text>
+            <ion-button fill="outline" size="small" @click="addActivity">
+              {{ isToday ? 'Add your first activity' : 'Add an activity for this day' }}
+            </ion-button>
           </div>
         </div>
 
@@ -107,7 +164,11 @@
 
           <!-- Plus button (fixed position) -->
           <div class="bottom-icon center">
-            <ion-fab-button class="add-fab-btn" aria-label="Add activity" @click="addActivity">
+            <ion-fab-button
+                class="add-fab-btn"
+                :aria-label="isToday ? 'Add activity' : `Add activity on ${formattedCurrentDate}`"
+                @click="addActivity"
+            >
               <ion-icon :icon="addOutline" aria-hidden="true" />
             </ion-fab-button>
           </div>
@@ -130,7 +191,7 @@
     <ion-alert
         :is-open="showDeleteConfirm"
         header="Confirm Delete"
-        :message="`Delete activity from ${deleteTime}?`"
+        :message="deleteMessage"
         :buttons="alertButtons"
         @didDismiss="handleAlertDismiss"
     />
@@ -143,15 +204,19 @@ import { useRouter } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonButtons, IonContent, IonIcon, IonButton,
   IonCard, IonCardContent, IonFabButton,
-  IonSpinner, IonText, IonAlert, alertController
+  IonSpinner, IonText, IonAlert, alertController, onIonViewWillEnter
 } from '@ionic/vue';
 import {
   homeOutline, settingsOutline, personCircleOutline, addOutline, trashBinOutline,
-  alertCircleOutline, calendarClearOutline, logOutOutline, informationCircleOutline
+  alertCircleOutline, calendarClearOutline, logOutOutline, informationCircleOutline,
+  chevronBackOutline, chevronForwardOutline
 } from 'ionicons/icons';
 import dayjs from 'dayjs';
-import { api } from '@/composables/useApi';
+import { api, apiErrorMessage } from '@/composables/useApi';
 import { useToast } from '@/composables/useToast';
+import {
+  endsOnLaterDay, formatDuration, formatTimeRange, timeOf, todayIso
+} from '@/composables/useActivityTime';
 
 import { watch } from 'vue';
 import { useActivityStore } from '@/store/activityStore';
@@ -162,7 +227,7 @@ const router = useRouter();
 const auth = useAuthStore();
 const showDeleteConfirm = ref(false);
 const pendingDeleteId = ref<number | null>(null);
-const deleteTime = ref('');
+const deleteMessage = ref('');
 
 const alertButtons = ref([
   { text: 'Cancel', role: 'cancel' },
@@ -174,7 +239,15 @@ const alertButtons = ref([
   }
 ]);
 
-const currentDate = ref(dayjs());
+/**
+ * Giorno mostrato, come `YYYY-MM-DD`. Una stringa e non un oggetto dayjs: è
+ * il formato del body di `/api/activities/list` e della query `date` del form,
+ * e `dayjs('YYYY-MM-DD')` la interpreta come data locale per la sola
+ * formattazione.
+ */
+const selectedDate = ref(todayIso());
+/** Oggi, ricalcolato quando la vista torna in primo piano (app lasciata aperta di notte). */
+const todayKey = ref(todayIso());
 
 interface Activity {
   activityId: number;
@@ -195,6 +268,12 @@ interface Activity {
   name?: string | null;
   details?: string | null;
   recurrence?: 'R' | 'E' | null;
+  /**
+   * Date-time locali `YYYY-MM-DDTHH:mm:ss` (ora del partecipante, senza fuso).
+   * Null sulle attività registrate prima che esistessero gli orari.
+   */
+  startTime?: string | null;
+  endTime?: string | null;
 }
 
 const activities = ref<Activity[]>([]);
@@ -205,9 +284,10 @@ const activityStore = useActivityStore();
 const { showToast } = useToast();
 
 /* ---------- Computed ---------- */
-const formattedCurrentDate = computed(() => {
-  return currentDate.value.format('MMMM D, YYYY');
-});
+const formattedCurrentDate = computed(() => dayjs(selectedDate.value).format('MMMM D, YYYY'));
+
+/** Il pulsante "giorno dopo" si spegne su oggi: il diario non ha futuro. */
+const isToday = computed(() => selectedDate.value >= todayKey.value);
 
 /**
  * Identificativo dell'utente autenticato. Lo store espone già la forma
@@ -227,12 +307,22 @@ function formatTime(isoTimestamp: string): string {
   return dayjs(isoTimestamp).format('HH:mm');
 }
 
-/** "45 min", "1 h", "1 h 30 min". */
-function formatDuration(mins: number): string {
-  const h = Math.floor(mins / 60);
-  const m = mins % 60;
-  if (h === 0) return `${m} min`;
-  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+/** Titolo dell'attività: il nome scritto dal partecipante, o la categoria. */
+function activityTitle(activity: Activity): string {
+  return activity.name || activity.activityTypeName;
+}
+
+/** Sposta il giorno mostrato; mai oltre oggi. */
+function shiftDay(delta: number) {
+  const next = dayjs(selectedDate.value).add(delta, 'day').format('YYYY-MM-DD');
+  todayKey.value = todayIso();
+  if (next > todayKey.value) return;
+  selectedDate.value = next;
+}
+
+function goToToday() {
+  todayKey.value = todayIso();
+  selectedDate.value = todayKey.value;
 }
 
 // Un colore per categoria, tutti distinti: prima Work e Commute condividevano
@@ -276,7 +366,11 @@ function editActivity(activity: Activity) {
       activityTypeId: activity.activityTypeId.toString(),
       recurrence: activity.recurrence || '',
       costEuro: activity.costEuro || '',
-      location: activity.location || ''
+      location: activity.location || '',
+      // Orari e data: vuoti sulle attività legacy, che il form tratta a parte.
+      startTime: activity.startTime || '',
+      endTime: activity.endTime || '',
+      activityDate: activity.activityDate || ''
     }
   });
 }
@@ -320,7 +414,10 @@ function confirmDelete(activityId: number) {
   if (!activity) return;
 
   pendingDeleteId.value = activityId;
-  deleteTime.value = formatTime(activity.createdAt);
+  // Si nomina l'attività: un orario da solo ("Delete activity from 10:32?")
+  // non dice quale si sta per perdere.
+  const range = formatTimeRange(activity.startTime, activity.endTime);
+  deleteMessage.value = `Delete “${activityTitle(activity)}”${range ? ` (${range})` : ''}?`;
   showDeleteConfirm.value = true;
 
   // Immediately move focus to the alert's first button
@@ -330,13 +427,22 @@ function confirmDelete(activityId: number) {
   }, 50);
 }
 
+/**
+ * Numero progressivo dei caricamenti: scorrendo i giorni in fretta partono più
+ * richieste, e solo l'ultima deve arrivare a schermo (altrimenti la lista di
+ * ieri potrebbe comparire sotto la data di oggi).
+ */
+let fetchToken = 0;
+
 async function fetchActivities() {
+  const token = ++fetchToken;
   isLoading.value = true;
   loadError.value = false;
   activities.value = [];
 
   // Nessun userId nel payload: il backend risolve l'utente dal principal JWT.
-  const activityDate = currentDate.value.format('YYYY-MM-DD');
+  // La lista arriva già ordinata per ora d'inizio.
+  const activityDate = selectedDate.value;
 
   try {
     const { data } = await api.post('/api/activities/list', { activityDate });
@@ -345,19 +451,23 @@ async function fetchActivities() {
       throw new Error(data?.message || 'Failed to fetch activities');
     }
 
+    if (token !== fetchToken) return;
     activities.value = data.data || [];
-  } catch (err: any) {
+  } catch (err: unknown) {
+    if (token !== fetchToken) return;
     console.error('Activity fetch error:', err);
     loadError.value = true;
-    const message = err.response?.data?.message || err.message || 'Unexpected error';
-    showToast(message, 'danger');
+    showToast(apiErrorMessage(err, 'Unexpected error'), 'danger');
   } finally {
-    isLoading.value = false;
+    if (token === fetchToken) isLoading.value = false;
   }
 }
 
+watch(selectedDate, () => { void fetchActivities(); });
+
+/** Il form si apre sul giorno mostrato, non sempre su oggi. */
 function addActivity() {
-  router.push({ name: 'AddActivity' });
+  router.push({ name: 'AddActivity', query: { date: selectedDate.value } });
 }
 
 function goToAbout() {
@@ -384,6 +494,13 @@ async function confirmLogout() {
 onMounted(() => {
   document.documentElement.setAttribute('data-theme', 'mocha');
   fetchActivities();
+});
+
+// Ionic tiene la Home montata nello stack: se l'app resta aperta oltre la
+// mezzanotte "oggi" va ricalcolato al rientro, o il pulsante "giorno dopo"
+// resterebbe spento su quello che ormai è ieri.
+onIonViewWillEnter(() => {
+  todayKey.value = todayIso();
 });
 </script>
 
@@ -426,15 +543,75 @@ onMounted(() => {
   color: var(--ion-color-primary);
 }
 
-/* Current Date Display */
-.current-date-display {
-  text-align: center;
+/* Navigazione per giorno: frecce ai lati, data al centro. */
+.day-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
   margin-bottom: var(--space-5);
+}
+.day-nav-btn {
+  --color: var(--peach);
+  margin: 0;
+}
+.day-nav-btn ion-icon {
+  font-size: var(--font-lg);
+}
+.current-date-display {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-1);
+  text-align: center;
 }
 .current-date-display h3 {
   margin: 0;
   font-size: var(--font-lg);
   color: var(--text);
+}
+.today-tag {
+  font-size: var(--font-xs);
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--peach);
+  /* stessa altezza del pulsante "Back to today": la data non salta */
+  min-height: 32px;
+  display: flex;
+  align-items: center;
+}
+.today-btn {
+  --border-color: var(--peach);
+  --color: var(--peach);
+  min-height: 32px;
+  margin: 0;
+}
+
+/* Ora di registrazione (attività legacy): corsiva e con didascalia, per non
+   confonderla con un'ora d'inizio. */
+.time-label--logged {
+  font-style: italic;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.2;
+}
+.logged-caption {
+  font-size: 0.65rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--overlay1);
+}
+.next-day-tag {
+  display: inline-block;
+  margin-inline-start: var(--space-1);
+  padding: 0 var(--space-2);
+  font-size: var(--font-xs);
+  color: var(--lavender);
+  border: 1px solid color-mix(in srgb, var(--lavender) 55%, transparent);
+  border-radius: var(--radius-pill);
 }
 
 /* Timeline */

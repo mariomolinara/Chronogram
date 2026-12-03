@@ -1,5 +1,7 @@
 package it.unicas.chronogram.admin;
 
+import it.unicas.chronogram.admin.dto.AdminActivityFiltersResponse;
+import it.unicas.chronogram.admin.dto.AdminActivityPageResponse;
 import it.unicas.chronogram.admin.dto.AdminStatsResponse;
 import it.unicas.chronogram.admin.dto.AdminUserActionRequest;
 import it.unicas.chronogram.admin.dto.AdminUserPageResponse;
@@ -8,15 +10,19 @@ import it.unicas.chronogram.admin.dto.DeleteUserRequest;
 import it.unicas.chronogram.admin.dto.UpdateAdminCredentialsRequest;
 import it.unicas.chronogram.common.ApiResponse;
 import it.unicas.chronogram.domain.AccountStatus;
+import it.unicas.chronogram.repository.ActivityFilter;
 import it.unicas.chronogram.security.AuthPrincipal;
 import jakarta.validation.Valid;
+import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.web.bind.annotation.*;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 
 /**
  * Back-office endpoints. The whole {@code /api/admin/**} tree requires the ADMIN
@@ -39,14 +45,62 @@ public class AdminController {
         return ApiResponse.ok("Stats retrieved successfully", adminService.stats());
     }
 
+    /**
+     * Accepts the same optional filters as {@code GET /activities} (not sort or
+     * paging); with none it exports every activity, as it always has.
+     */
     @GetMapping(value = "/export/activities.csv", produces = "text/csv")
-    public ResponseEntity<byte[]> exportActivities() {
-        return csv("chronogram-activities.csv", adminService.exportActivitiesCsv());
+    public ResponseEntity<byte[]> exportActivities(
+            @RequestParam(required = false) Integer userId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) Integer activityTypeId,
+            @RequestParam(required = false) Integer pleasantnessMin,
+            @RequestParam(required = false) Integer pleasantnessMax,
+            @RequestParam(required = false) BigDecimal costMin,
+            @RequestParam(required = false) BigDecimal costMax,
+            @RequestParam(required = false) String q) {
+        ActivityFilter filter = new ActivityFilter(userId, from, to, activityTypeId,
+                pleasantnessMin, pleasantnessMax, costMin, costMax, q);
+        return csv("chronogram-activities.csv", adminService.exportActivitiesCsv(filter));
     }
 
     @GetMapping(value = "/export/users.csv", produces = "text/csv")
     public ResponseEntity<byte[]> exportUsers() {
         return csv("chronogram-users.csv", adminService.exportUsersCsv());
+    }
+
+    // ---- researcher data view ----
+
+    /**
+     * Filtered, sorted, paged activities with a summary of the whole filtered
+     * set. Every parameter is optional; the bare URL returns the most recent
+     * activities of everyone. Pseudonymised: users appear by id only.
+     */
+    @GetMapping("/activities")
+    public ApiResponse<AdminActivityPageResponse> activities(
+            @RequestParam(required = false) Integer userId,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(required = false) Integer activityTypeId,
+            @RequestParam(required = false) Integer pleasantnessMin,
+            @RequestParam(required = false) Integer pleasantnessMax,
+            @RequestParam(required = false) BigDecimal costMin,
+            @RequestParam(required = false) BigDecimal costMax,
+            @RequestParam(required = false) String q,
+            @RequestParam(required = false) String sort,
+            @RequestParam(required = false) String dir,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        ActivityFilter filter = new ActivityFilter(userId, from, to, activityTypeId,
+                pleasantnessMin, pleasantnessMax, costMin, costMax, q);
+        return ApiResponse.ok("Activities retrieved successfully",
+                adminService.listActivities(filter, sort, dir, page, size));
+    }
+
+    @GetMapping("/activities/filters")
+    public ApiResponse<AdminActivityFiltersResponse> activityFilters() {
+        return ApiResponse.ok("Activity filters retrieved successfully", adminService.activityFilters());
     }
 
     // ---- participants ----

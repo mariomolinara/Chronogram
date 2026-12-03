@@ -52,6 +52,17 @@ public class ActivityController {
         return ApiResponse.ok("Attività recuperate con successo", activities);
     }
 
+    /**
+     * Distinct activities the user logged recently, to re-log a repeated one
+     * quickly. {@code limit} defaults to 8 and is clamped to 1..20.
+     */
+    @GetMapping("/recent")
+    public ApiResponse<List<RecentActivityResponse>> recent(@AuthenticationPrincipal AuthPrincipal principal,
+                                                           @RequestParam(required = false) Integer limit) {
+        return ApiResponse.ok("Recent activities retrieved successfully",
+                activityService.recent(principal.userId(), limit));
+    }
+
     @RequestMapping(value = "/types", method = {RequestMethod.POST, RequestMethod.GET})
     public ApiResponse<List<ActivityTypeResponse>> types() {
         return ApiResponse.ok("Activity types retrieved successfully", activityService.listTypes());

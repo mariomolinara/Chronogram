@@ -3,6 +3,8 @@ package it.unicas.chronogram.llm.dto;
 /**
  * Structured activity fields extracted from a natural-language prompt.
  * Field names match the legacy {@code llmDTO} for front-end compatibility.
+ * {@code startTime} / {@code endTime} are 24-hour {@code "HH:mm"} strings, null
+ * unless the user stated them and the model returned them in that format.
  */
 public record LlmResponse(
         String name,
@@ -12,10 +14,12 @@ public record LlmResponse(
         Integer activityTypeId,
         String recurrence,
         String costEuro,
-        String location
+        String location,
+        String startTime,
+        String endTime
 ) {
     public static LlmResponse empty() {
-        return new LlmResponse(null, null, null, null, null, null, null, null);
+        return new LlmResponse(null, null, null, null, null, null, null, null, null, null);
     }
 
     /**
@@ -36,7 +40,9 @@ public record LlmResponse(
                 && activityTypeId == null
                 && isBlank(recurrence)
                 && isBlank(costEuro)
-                && isBlank(location);
+                && isBlank(location)
+                && isBlank(startTime)
+                && isBlank(endTime);
     }
 
     private static boolean isBlank(String value) {

@@ -5,9 +5,10 @@
     <ion-header>
       <ion-toolbar>
         <ion-title class="title-centered">
-          <ion-icon :icon="clipboardOutline" class="title-icon" aria-hidden="true" /> New Activity
+          <ion-icon :icon="clipboardOutline" class="title-icon" aria-hidden="true" />
+          {{ isEdit ? 'Edit Activity' : 'New Activity' }}
         </ion-title>
-        <ion-note slot="end" class="date-note">{{ currentDate }}</ion-note>
+        <ion-note slot="end" class="date-note">{{ headerDate }}</ion-note>
       </ion-toolbar>
     </ion-header>
 
@@ -81,6 +82,35 @@
             </div>
           </section>
 
+          <!-- ── LOG AGAIN ──────────────────────────────────────────────
+               Scorciatoia per le attività ricorrenti: solo in creazione, e
+               solo se il backend ne restituisce qualcuna. Un fallimento non
+               mostra nulla: è una comodità, non un dato della pagina. -->
+          <section
+              v-if="!isEdit && recentActivities.length > 0"
+              class="recent"
+              aria-labelledby="recent-label"
+          >
+            <span id="recent-label" class="recent-label">Log again</span>
+            <div class="recent-list" role="group" aria-labelledby="recent-label">
+              <button
+                  v-for="(recent, index) in recentActivities"
+                  :key="`${recent.activityTypeId}-${recent.name ?? ''}-${index}`"
+                  type="button"
+                  class="recent-chip"
+                  :aria-label="recentAriaLabel(recent)"
+                  @click="applyRecent(recent)"
+              >
+                <ion-icon :icon="repeatOutline" aria-hidden="true" />
+                <span class="recent-name">{{ recent.name || recent.activityTypeName }}</span>
+                <span v-if="recent.durationMins" class="recent-duration" aria-hidden="true">
+                  {{ formatDuration(recent.durationMins) }}
+                </span>
+              </button>
+            </div>
+            <p class="sr-only" role="status" aria-live="polite">{{ recentNotice }}</p>
+          </section>
+
           <FormLegend />
 
           <ion-list lines="none">
@@ -102,25 +132,113 @@
             </ion-item>
             <FieldError :message="errorFor('name')" />
 
-            <!-- Duration -->
+            <!-- Date -->
+            <!-- Etichette "stacked": i controlli nativi data/ora mostrano già
+                 il proprio segnaposto (gg/mm/aaaa, --:--) e un'etichetta
+                 flottante ci finirebbe sopra. -->
             <ion-item
-                :class="[fieldClass('durationMins'), aiClass('durationMins')]"
+                :class="fieldClass('activityDate')"
                 class="glass-input"
-                data-field="durationMins"
+                data-field="activityDate"
             >
-              <ion-icon slot="start" :icon="timeOutline" class="input-icon" aria-hidden="true" />
+              <ion-icon slot="start" :icon="calendarOutline" class="input-icon" aria-hidden="true" />
               <ion-input
-                  v-model.number="activity.durationMins"
-                  type="number"
-                  label-placement="floating"
-                  min="1"
-                  max="1440"
-                  :aria-invalid="!!errorFor('durationMins')"
+                  v-model="activity.activityDate"
+                  type="date"
+                  :max="today"
+                  label-placement="stacked"
+                  :aria-invalid="!!errorFor('activityDate')"
               >
-                <div slot="label">Duration (minutes) <RequiredMark /></div>
+                <div slot="label">Date <RequiredMark /></div>
               </ion-input>
             </ion-item>
-            <FieldError :message="errorFor('durationMins')" />
+            <FieldError :message="errorFor('activityDate')" />
+
+            <!-- Start / End -->
+            <div class="time-grid">
+              <div class="time-cell">
+                <ion-item
+                    :class="[fieldClass('startTime'), aiClass('startTime')]"
+                    class="glass-input"
+                    data-field="startTime"
+                >
+                  <ion-icon slot="start" :icon="timeOutline" class="input-icon" aria-hidden="true" />
+                  <ion-input
+                      v-model="activity.startTime"
+                      type="time"
+                      label-placement="stacked"
+                      :aria-invalid="!!errorFor('startTime')"
+                      :aria-describedby="startSuggested ? 'start-suggested' : undefined"
+                  >
+                    <div slot="label">Start time <RequiredMark v-if="timesRequired" /></div>
+                  </ion-input>
+                </ion-item>
+                <FieldError :message="errorFor('startTime')" />
+              </div>
+              <div class="time-cell">
+                <ion-item
+                    :class="[fieldClass('endTime'), aiClass('endTime')]"
+                    class="glass-input"
+                    data-field="endTime"
+                >
+                  <ion-icon slot="start" :icon="flagOutline" class="input-icon" aria-hidden="true" />
+                  <ion-input
+                      v-model="activity.endTime"
+                      type="time"
+                      label-placement="stacked"
+                      :aria-invalid="!!errorFor('endTime')"
+                  >
+                    <div slot="label">End time <RequiredMark v-if="timesRequired" /></div>
+                  </ion-input>
+                </ion-item>
+                <FieldError :message="errorFor('endTime')" />
+              </div>
+            </div>
+
+            <!-- Durata calcolata: sola lettura, annunciata quando cambia. -->
+            <p class="duration-readout" role="status" aria-live="polite">
+              <template v-if="span.ok">
+                <ion-icon :icon="hourglassOutline" aria-hidden="true" />
+                <span>Duration: <strong>{{ formatDuration(span.durationMins) }}</strong></span>
+                <span v-if="span.endsNextDay" class="next-day-note">
+                  · ends the next day ({{ formatDisplayDate(nextDay) }})
+                </span>
+              </template>
+              <template v-else-if="!showMinutesInput">
+                <span class="duration-placeholder">
+                  Enter the start and end time: the duration is calculated for you.
+                </span>
+              </template>
+            </p>
+            <p v-if="startSuggested" id="start-suggested" class="field-hint">
+              Start time suggested from the end of your previous activity.
+            </p>
+            <p v-if="isLegacyEdit && !span.ok" class="field-hint">
+              This activity was logged before start and end times existed. You can add them now,
+              or leave both empty and keep the duration in minutes.
+            </p>
+
+            <!-- Duration (solo attività legacy senza orari) -->
+            <template v-if="showMinutesInput">
+              <ion-item
+                  :class="[fieldClass('durationMins'), aiClass('durationMins')]"
+                  class="glass-input"
+                  data-field="durationMins"
+              >
+                <ion-icon slot="start" :icon="hourglassOutline" class="input-icon" aria-hidden="true" />
+                <ion-input
+                    v-model.number="activity.durationMins"
+                    type="number"
+                    label-placement="floating"
+                    min="1"
+                    max="1440"
+                    :aria-invalid="!!errorFor('durationMins')"
+                >
+                  <div slot="label">Duration (minutes) <RequiredMark /></div>
+                </ion-input>
+              </ion-item>
+              <FieldError :message="errorFor('durationMins')" />
+            </template>
 
             <!-- Details -->
             <ion-item :class="aiClass('details')" class="glass-input">
@@ -308,7 +426,7 @@
                 counter
                 label="Your description"
                 label-placement="floating"
-                placeholder="e.g. Gym session this morning, about 90 minutes, €12 for the day pass, felt great afterwards — at the sports centre."
+                placeholder="e.g. Gym session this morning from 7:30 to 9:00, €12 for the day pass, felt great afterwards — at the sports centre."
             />
           </ion-item>
 
@@ -329,8 +447,8 @@
           </div>
 
           <p class="ai-hint">
-            The more you mention — how long it took, what it cost, how you felt, where you
-            were — the more fields we can fill.
+            The more you mention — when you started and finished, what it cost, how you felt,
+            where you were — the more fields we can fill.
           </p>
 
           <div
@@ -371,7 +489,7 @@
 </template>
 
 <script setup lang="ts">
-import { reactive, ref, computed, onMounted, onUnmounted, nextTick } from 'vue';
+import { reactive, ref, computed, onMounted, onUnmounted, nextTick, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import {
   IonPage, IonHeader, IonToolbar, IonTitle, IonContent, IonButtons,
@@ -384,7 +502,8 @@ import {
   sparkles, clipboardOutline, timeOutline, documentTextOutline,
   pricetagsOutline, happyOutline, repeatOutline, cashOutline, locationOutline,
   chevronForwardOutline, closeOutline, alertCircleOutline, informationCircleOutline,
-  chatbubbleEllipsesOutline, barbellOutline, peopleOutline, cartOutline
+  chatbubbleEllipsesOutline, barbellOutline, peopleOutline, cartOutline,
+  calendarOutline, flagOutline, hourglassOutline
 } from 'ionicons/icons';
 
 import { api, apiErrorMessage } from '@/composables/useApi';
@@ -397,6 +516,44 @@ import FieldError from '@/components/FieldError.vue';
 import FormLegend from '@/components/FormLegend.vue';
 import { useActivityStore } from '@/store/activityStore';
 import { PLEASANTNESS_MIN, PLEASANTNESS_MAX, formatPleasantness } from '@/constants/pleasantness';
+import {
+  addDays, addMinutesToTime, computeSpan, dateOf, formatDuration, isFutureDate,
+  isValidDate, isValidTime, suggestedStartTime, timeOf, todayIso
+} from '@/composables/useActivityTime';
+
+type Location = 'home' | 'work' | 'outside' | 'other';
+
+interface ActivityType {
+  activityTypeId: number;
+  name: string;
+}
+
+/** Riga di `GET /api/activities/recent`: niente piacevolezza, niente orari. */
+interface RecentActivity {
+  name: string | null;
+  details: string | null;
+  activityTypeId: number;
+  activityTypeName: string;
+  recurrence: 'R' | 'E' | null;
+  location: string | null;
+  durationMins: number | null;
+  costEuro: string | null;
+}
+
+/** Corpo di `/api/activities/create` e `/update`. */
+interface ActivityPayload {
+  activityId?: number;
+  name: string;
+  details: string;
+  pleasantness: number;
+  activityTypeId: number | null;
+  recurrence: 'R' | 'E' | '';
+  costEuro: string;
+  location: Location | '';
+  durationMins: number | null;
+  startTime?: string;
+  endTime?: string;
+}
 
 const router = useRouter();
 const route = useRoute();
@@ -407,8 +564,27 @@ const isLoading = ref(false);          // salvataggio (full-screen loader)
 const isExtracting = ref(false);       // chiamata all'LLM (stato locale alla modale)
 const isModalOpen = ref(false);
 const naturalInput = ref('');
-const activityTypes = ref<any[]>([]);
-const currentDate = new Intl.DateTimeFormat('en-GB').format(new Date());
+const activityTypes = ref<ActivityType[]>([]);
+/** Limite superiore del selettore di data: nessuna attività nel futuro. */
+const today = todayIso();
+const isEdit = computed(() => !!route.query.id);
+/**
+ * Modifica di un'attività registrata prima che esistessero gli orari. Non si
+ * costringe il partecipante a inventarli: lì gli orari sono facoltativi e resta
+ * disponibile il vecchio campo in minuti finché sono vuoti.
+ */
+const isLegacyEdit = ref(false);
+
+/** Attività recenti per "Log again" (solo in creazione). */
+const recentActivities = ref<RecentActivity[]>([]);
+/** Annuncio per screen reader dopo il tap su una scorciatoia. */
+const recentNotice = ref('');
+/**
+ * Inizio proposto automaticamente (fine dell'attività precedente). Serve a
+ * distinguerlo da un valore scritto dall'utente: solo il primo può essere
+ * sostituito quando cambia la data.
+ */
+const autoStart = ref<string | null>(null);
 
 /** Messaggio inline nella modale: errore di rete oppure estrazione vuota. */
 const aiNotice = ref<{ tone: 'error' | 'warning'; text: string } | null>(null);
@@ -427,15 +603,33 @@ const promptField = ref<any>(null);
 const aiEntryButton = ref<HTMLButtonElement | null>(null);
 let highlightTimer: ReturnType<typeof setTimeout> | null = null;
 
+/**
+ * Data di partenza: in creazione quella passata dalla Home (`?date=`), se
+ * valida e non futura; altrimenti oggi. In modifica la sovrascrive
+ * `initFromQuery` con quella dell'attività.
+ */
+function initialDate(): string {
+  const requested = route.query.date;
+  return typeof requested === 'string' && isValidDate(requested) && !isFutureDate(requested, today)
+      ? requested
+      : today;
+}
+
 const activity = reactive({
   name: '',
+  /** Usato solo dalle attività legacy senza orari: altrimenti è calcolato. */
   durationMins: null as number | null,
   details: '',
   pleasantness: 0,
   activityTypeId: null as number | null,
   recurrence: '' as 'R' | 'E' | '',
   costEuro: '',
-  location: '' as 'home' | 'work' | 'outside' | 'other' | '',
+  location: '' as Location | '',
+  /** `YYYY-MM-DD` */
+  activityDate: initialDate(),
+  /** `HH:mm` (ora locale del partecipante, mai convertita) */
+  startTime: '',
+  endTime: '',
 });
 
 /** Esempi pronti: mostrano il "livello di dettaglio" che l'AI sa sfruttare. */
@@ -443,26 +637,65 @@ const aiExamples = [
   {
     label: 'Gym',
     icon: barbellOutline,
-    text: 'Gym session this morning, about 90 minutes, €12 for the day pass, felt great afterwards — at the sports centre.'
+    text: 'Gym session this morning from 7:30 to 9:00, €12 for the day pass, felt great afterwards — at the sports centre.'
   },
   {
     label: 'Team meeting',
     icon: peopleOutline,
-    text: 'Weekly team meeting at the office, 45 minutes, no cost, a bit tiring but useful.'
+    text: 'Weekly team meeting at the office from 10:00 to 10:45, no cost, a bit tiring but useful.'
   },
   {
     label: 'Groceries',
     icon: cartOutline,
-    text: 'Grocery shopping outside after work, 35 minutes, spent €48, nothing special.'
+    text: 'Grocery shopping outside after work, from 18:15 to 18:50, spent €48, nothing special.'
   }
 ];
+
+/* ---------- Orari e durata ---------- */
+
+/**
+ * Il controllo nativo `type="time"` può restituire anche i secondi
+ * (`HH:mm:ss`) a seconda della piattaforma: si tiene solo `HH:mm`.
+ */
+const normalizedTime = (value: string | null | undefined): string => (value ?? '').slice(0, 5);
+
+const span = computed(() =>
+    computeSpan(activity.activityDate, normalizedTime(activity.startTime), normalizedTime(activity.endTime))
+);
+
+/** Orari obbligatori ovunque tranne che sulle attività legacy. */
+const timesRequired = computed(() => !isLegacyEdit.value);
+
+/** Il campo minuti resta solo per le attività legacy finché gli orari sono vuoti. */
+const showMinutesInput = computed(
+    () => isLegacyEdit.value && !activity.startTime && !activity.endTime
+);
+
+const nextDay = computed(() =>
+    isValidDate(activity.activityDate) ? addDays(activity.activityDate, 1) : ''
+);
+
+const startSuggested = computed(
+    () => !isEdit.value && !!autoStart.value && activity.startTime === autoStart.value
+);
+
+/** `YYYY-MM-DD` -> `DD/MM/YYYY`, ricomposta a mano (niente `Date`, niente fusi). */
+function formatDisplayDate(value: string): string {
+  if (!isValidDate(value)) return '';
+  const [year, month, day] = value.split('-');
+  return `${day}/${month}/${year}`;
+}
+
+const headerDate = computed(() => formatDisplayDate(activity.activityDate));
 
 /* ---------- Validation ----------
    I messaggi dicono COME compilare il campo (intervallo ammesso, valori
    possibili): "invalid" da solo lascia l'utente a indovinare. */
 
 /** Campi obbligatori, nell'ordine in cui compaiono nella form. */
-const REQUIRED_ORDER = ['name', 'durationMins', 'activityTypeId', 'recurrence'] as const;
+const REQUIRED_ORDER = [
+  'name', 'activityDate', 'startTime', 'endTime', 'durationMins', 'activityTypeId', 'recurrence'
+] as const;
 type RequiredField = (typeof REQUIRED_ORDER)[number];
 
 const MIN_DURATION = 1;
@@ -477,6 +710,14 @@ const { errors, isValid, errorFor, fieldClass, validateOnSubmit, reset: resetVal
       const durationMissing =
           raw === null || raw === undefined || String(raw).trim() === '' || Number.isNaN(duration);
 
+      const date = activity.activityDate;
+      const start = normalizedTime(activity.startTime);
+      const end = normalizedTime(activity.endTime);
+      // Sulle attività legacy gli orari sono facoltativi, ma a coppie: uno solo
+      // non basta a calcolare la durata.
+      const startMissing = timesRequired.value ? !start : (!start && !!end);
+      const endMissing = timesRequired.value ? !end : (!end && !!start);
+
       return collectErrors<RequiredField>([
         {
           field: 'name',
@@ -484,13 +725,63 @@ const { errors, isValid, errorFor, fieldClass, validateOnSubmit, reset: resetVal
           message: requiredMessage('Name')
         },
         {
+          field: 'activityDate',
+          invalid: !date,
+          message: requiredMessage('Date')
+        },
+        {
+          field: 'activityDate',
+          invalid: !!date && !isValidDate(date),
+          message: 'Enter a valid date'
+        },
+        {
+          field: 'activityDate',
+          invalid: isValidDate(date) && isFutureDate(date, today),
+          message: 'The date cannot be in the future'
+        },
+        {
+          field: 'startTime',
+          invalid: startMissing,
+          message: timesRequired.value
+              ? requiredMessage('Start time')
+              : 'Enter the start time too, or clear the end time'
+        },
+        {
+          field: 'startTime',
+          invalid: !!start && !isValidTime(start),
+          message: 'Enter a valid start time (hh:mm)'
+        },
+        {
+          field: 'endTime',
+          invalid: endMissing,
+          message: timesRequired.value
+              ? requiredMessage('End time')
+              : 'Enter the end time too, or clear the start time'
+        },
+        {
+          field: 'endTime',
+          invalid: !!end && !isValidTime(end),
+          message: 'Enter a valid end time (hh:mm)'
+        },
+        {
+          field: 'endTime',
+          invalid: !span.value.ok && span.value.reason === 'zeroLength',
+          message: 'End time must be different from start time'
+        },
+        {
+          field: 'endTime',
+          invalid: !span.value.ok && span.value.reason === 'tooLong',
+          message: 'An activity can last at most 24 hours'
+        },
+        {
           field: 'durationMins',
-          invalid: durationMissing,
+          invalid: showMinutesInput.value && durationMissing,
           message: `Duration is required (${MIN_DURATION}-${MAX_DURATION} minutes)`
         },
         {
           field: 'durationMins',
-          invalid: !durationMissing && (duration < MIN_DURATION || duration > MAX_DURATION),
+          invalid: showMinutesInput.value && !durationMissing
+              && (duration < MIN_DURATION || duration > MAX_DURATION),
           message: `Duration must be between ${MIN_DURATION} and ${MAX_DURATION} minutes`
         },
         {
@@ -570,6 +861,15 @@ function normalizeLocation(raw: unknown): 'home' | 'work' | 'outside' | 'other' 
   return LOCATION_SYNONYMS[raw.trim().toLowerCase()] ?? 'other';
 }
 
+/** "7:30", "07:30", "07:30:00" -> "07:30"; qualsiasi altra cosa -> null. */
+function normalizeAiTime(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const match = /^(\d{1,2}):(\d{2})(?::\d{2})?$/.exec(raw.trim());
+  if (!match) return null;
+  const candidate = `${match[1].padStart(2, '0')}:${match[2]}`;
+  return isValidTime(candidate) ? candidate : null;
+}
+
 function normalizeCost(raw: unknown): string | null {
   if (raw === null || raw === undefined) return null;
   const cleaned = String(raw).replace(',', '.').replace(/[^0-9.]/g, '');
@@ -588,10 +888,24 @@ function applyExtraction(data: any): string[] {
   const name = typeof data.name === 'string' ? data.name.trim() : '';
   if (name) { activity.name = name; filled.push('name'); }
 
+  // Orari prima della durata: la durata serve solo a ricavare la fine quando
+  // l'AI ha capito l'inizio (o c'era già) ma non la fine.
+  const start = normalizeAiTime(data.startTime);
+  if (start) { activity.startTime = start; filled.push('startTime'); }
+
+  const end = normalizeAiTime(data.endTime);
+  if (end) { activity.endTime = end; filled.push('endTime'); }
+
   const duration = Number(data.durationMins ?? data.duration);
-  if (Number.isFinite(duration) && duration > 0) {
-    activity.durationMins = Math.round(duration);
-    filled.push('durationMins');
+  if (Number.isFinite(duration) && duration > 0 && duration <= MAX_DURATION) {
+    if (showMinutesInput.value) {
+      // Attività legacy ancora senza orari: vale il vecchio campo in minuti.
+      activity.durationMins = Math.round(duration);
+      filled.push('durationMins');
+    } else if (!end && activity.startTime && !activity.endTime) {
+      const derivedEnd = addMinutesToTime(normalizedTime(activity.startTime), Math.round(duration));
+      if (derivedEnd) { activity.endTime = derivedEnd; filled.push('endTime'); }
+    }
   }
 
   const details = typeof data.details === 'string' ? data.details.trim() : '';
@@ -668,7 +982,7 @@ async function handleMagicInput() {
       aiNotice.value = {
         tone: 'warning',
         text: 'We couldn\'t recognise any activity details in that text. Try saying what you did, '
-            + 'how long it took, what it cost and how you felt.'
+            + 'when you started and finished, what it cost and how you felt.'
       };
       return;
     }
@@ -706,7 +1020,36 @@ async function handleMagicInput() {
 }
 
 /* ---------- Save ---------- */
-const isEdit = computed(() => !!route.query.id);
+
+/**
+ * Payload esplicito invece dello spread della form: data e orari locali della
+ * form non sono campi del contratto, che vuole i due date-time completi.
+ *
+ * Con gli orari si inviano `startTime`/`endTime` e la durata calcolata (il
+ * server la ricalcola e sposta `activityDate` sulla data d'inizio). Senza orari
+ * (solo attività legacy) non si inviano affatto: l'update è parziale e lascia
+ * gli orari null com'erano, e vale il campo in minuti.
+ */
+function buildPayload(): ActivityPayload {
+  const payload: ActivityPayload = {
+    activityId: isEdit.value ? Number(route.query.id) : undefined,
+    name: activity.name,
+    details: activity.details,
+    pleasantness: activity.pleasantness,
+    activityTypeId: activity.activityTypeId,
+    recurrence: activity.recurrence,
+    costEuro: activity.costEuro,
+    location: activity.location,
+    durationMins: activity.durationMins,
+  };
+  const current = span.value;
+  if (current.ok) {
+    payload.startTime = current.startTime;
+    payload.endTime = current.endTime;
+    payload.durationMins = current.durationMins;
+  }
+  return payload;
+}
 
 async function saveActivity() {
   // Accende i messaggi inline, porta il focus sul primo campo invalido e
@@ -720,16 +1063,11 @@ async function saveActivity() {
   isLoading.value = true;
 
   try {
-    const payload = {
-      activityId: isEdit.value ? Number(route.query.id) : undefined,
-      ...activity
-    };
-
     const endpoint = isEdit.value
         ? '/api/activities/update'
         : '/api/activities/create';
 
-    const { data } = await api.post(endpoint, payload);
+    const { data } = await api.post(endpoint, buildPayload());
 
     if (!data.success) throw new Error(data.message || 'Failed to save');
 
@@ -742,20 +1080,131 @@ async function saveActivity() {
 
     setTimeout(() => router.push('/home'), 1500);
 
-  } catch (err: any) {
-    const message = err.response?.data?.message || err.message || 'Save failed';
-    showToast(message, 'danger');
+  } catch (err: unknown) {
+    showToast(apiErrorMessage(err, 'Save failed'), 'danger');
   } finally {
     isLoading.value = false;
   }
 }
 
+/* ---------- Precompilazione dell'inizio ---------- */
+
+/** Attività registrate in un giorno; un errore vale "nessuna attività". */
+async function listActivities(activityDate: string): Promise<Array<{ endTime?: string | null }>> {
+  const { data } = await api.post('/api/activities/list', { activityDate });
+  return Array.isArray(data?.data) ? data.data : [];
+}
+
+/**
+ * Propone come inizio la fine dell'ultima attività del giorno, per non dover
+ * riscrivere un orario che l'app conosce già. Si guarda anche il giorno prima:
+ * il sonno iniziato alle 23:00 finisce stamattina e appartiene a ieri.
+ *
+ * Non tocca mai un orario scritto dall'utente (o dall'AI): sostituisce solo un
+ * suo suggerimento precedente, quando la data cambia.
+ */
+async function prefillStart(date: string): Promise<void> {
+  if (isEdit.value || !isValidDate(date)) return;
+  const userOwnsStart = () => !!activity.startTime && activity.startTime !== autoStart.value;
+  if (userOwnsStart()) return;
+
+  const [sameDay, previousDay] = await Promise.allSettled([
+    listActivities(date),
+    listActivities(addDays(date, -1))
+  ]);
+  const known = [
+    ...(sameDay.status === 'fulfilled' ? sameDay.value : []),
+    ...(previousDay.status === 'fulfilled' ? previousDay.value : [])
+  ];
+
+  // Risposta arrivata dopo un altro cambio di data o dopo che l'utente ha
+  // scritto l'orario: non si sovrascrive nulla.
+  if (date !== activity.activityDate || userOwnsStart()) return;
+
+  const suggestion = suggestedStartTime(known, date);
+  activity.startTime = suggestion ?? '';
+  autoStart.value = suggestion;
+}
+
+watch(() => activity.activityDate, (date) => { void prefillStart(date); });
+
+/* ---------- Log again ---------- */
+
+async function loadRecentActivities(): Promise<void> {
+  try {
+    const { data } = await api.get('/api/activities/recent', { params: { limit: 8 } });
+    recentActivities.value = Array.isArray(data?.data) ? data.data : [];
+  } catch {
+    // Scorciatoia: se non arriva, la riga semplicemente non compare.
+    recentActivities.value = [];
+  }
+}
+
+function recentAriaLabel(recent: RecentActivity): string {
+  const label = recent.name || recent.activityTypeName;
+  const parts = [`Log again: ${label}`];
+  if (recent.name) parts.push(recent.activityTypeName);
+  if (recent.durationMins) parts.push(`usually ${formatDuration(recent.durationMins)}`);
+  return parts.join(', ');
+}
+
+/**
+ * Ricopia un'attività recente come modello. La piacevolezza NON si tocca: è il
+ * dato che cambia ogni volta e va valutato di nuovo, non ereditato. Se l'inizio
+ * c'è e la fine no, la fine si ricava dalla durata abituale.
+ */
+function applyRecent(recent: RecentActivity): void {
+  activity.name = recent.name || recent.activityTypeName || '';
+  activity.activityTypeId = recent.activityTypeId ?? null;
+  activity.recurrence = recent.recurrence === 'R' || recent.recurrence === 'E' ? recent.recurrence : '';
+  activity.location = normalizeLocation(recent.location) ?? '';
+  activity.details = recent.details || '';
+  activity.costEuro = normalizeCost(recent.costEuro) ?? '';
+
+  if (activity.startTime && !activity.endTime && recent.durationMins && recent.durationMins > 0) {
+    activity.endTime = addMinutesToTime(normalizedTime(activity.startTime), recent.durationMins) ?? '';
+  }
+
+  recentNotice.value = `Filled from “${activity.name}”. Check the times and how it felt, then save.`;
+  void hapticFeedback();
+}
+
 /* ---------- Lifecycle ---------- */
+
+/** In modifica la form arriva precompilata dai query param della Home. */
+function initFromQuery(): void {
+  const q = route.query;
+  if (!q.id) return;
+
+  const text = (value: unknown): string => (typeof value === 'string' ? value : '');
+
+  activity.name = text(q.name);
+  activity.durationMins = q.durationMins ? Number(q.durationMins) : null;
+  activity.details = text(q.details);
+  activity.pleasantness = q.pleasantness ? Number(q.pleasantness) : 0;
+  activity.activityTypeId = q.activityTypeId ? Number(q.activityTypeId) : null;
+  activity.recurrence = (text(q.recurrence) as 'R' | 'E' | '') || '';
+  activity.costEuro = text(q.costEuro);
+  activity.location = (text(q.location) as Location | '') || '';
+
+  const start = text(q.startTime);
+  const end = text(q.endTime);
+  const queryDate = text(q.activityDate);
+  activity.activityDate = dateOf(start) ?? (isValidDate(queryDate) ? queryDate : activity.activityDate);
+  activity.startTime = timeOf(start) ?? '';
+  activity.endTime = timeOf(end) ?? '';
+  isLegacyEdit.value = !activity.startTime || !activity.endTime;
+}
+
+// Sincrono, prima del primo render: il watch sulla data non deve scattare per
+// l'inizializzazione e la form non deve "lampeggiare" vuota.
+initFromQuery();
+
 onMounted(async () => {
   try {
     const res = await api.post('/api/activities/types');
     const data = res.data;
-    const types = Array.isArray(data) ? data : data.data || [];
+    const types: ActivityType[] = Array.isArray(data) ? data : data.data || [];
     // Il backend ordina per nome; "Other" è il ripiego e va in fondo, non in
     // mezzo alla lista dove verrebbe scelto prima di aver letto le alternative.
     activityTypes.value = [...types].sort(
@@ -768,17 +1217,9 @@ onMounted(async () => {
 });
 
 onMounted(() => {
-  const q = route.query;
-  if (q.id) {
-    activity.name = (q.name as string) || '';
-    activity.durationMins = q.durationMins ? Number(q.durationMins) : null;
-    activity.details = (q.details as string) || '';
-    activity.pleasantness = q.pleasantness ? Number(q.pleasantness) : 0;
-    activity.activityTypeId = q.activityTypeId ? Number(q.activityTypeId) : null;
-    activity.recurrence = (q.recurrence as 'R' | 'E') || '';
-    activity.costEuro = (q.costEuro as string) || '';
-    activity.location = (q.location as 'home' | 'work' | 'outside' | 'other') || '';
-  }
+  if (isEdit.value) return;
+  void prefillStart(activity.activityDate);
+  void loadRecentActivities();
 });
 
 onUnmounted(() => {
@@ -977,6 +1418,63 @@ ion-item.glass-input.ai-filled{
 }
 .positive{color:var(--ion-color-success)}
 .negative{color:var(--ion-color-danger)}
+
+/* ╭──────────────────────────────────────────────╮
+   │ Log again                                     │
+   ╰──────────────────────────────────────────────╯
+   Una sola riga scorrevole in orizzontale: le scorciatoie non devono spingere
+   la form sotto la piega su un telefono. */
+.recent{margin-bottom:var(--space-4)}
+.recent-label{
+  display:block;margin-bottom:var(--space-2);
+  font-size:var(--font-xs);letter-spacing:.04em;text-transform:uppercase;
+  color:var(--subtext0)
+}
+.recent-list{
+  display:flex;gap:var(--space-2);
+  overflow-x:auto;padding-bottom:var(--space-1);
+  scrollbar-width:thin;-webkit-overflow-scrolling:touch
+}
+.recent-chip{
+  flex:0 0 auto;display:inline-flex;align-items:center;gap:var(--space-1);
+  min-height:var(--touch-target);max-width:16rem;
+  padding:var(--space-2) var(--space-3);
+  font-size:var(--font-sm);font-weight:var(--font-weight-medium);
+  color:var(--text);cursor:pointer;
+  background:var(--glass-bg);
+  border:1px solid var(--glass-border);
+  border-radius:var(--radius-pill);
+}
+.recent-chip ion-icon{flex:0 0 auto;font-size:16px;color:var(--peach)}
+.recent-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.recent-duration{flex:0 0 auto;color:var(--subtext0);font-size:var(--font-xs)}
+.recent-chip:hover{border-color:var(--peach)}
+.recent-chip:focus-visible{outline:2px solid var(--peach);outline-offset:2px}
+
+/* ╭──────────────────────────────────────────────╮
+   │ Orari                                         │
+   ╰──────────────────────────────────────────────╯
+   Inizio e fine affiancati: si leggono come un intervallo. Sotto i ~360px
+   tornano in colonna per non schiacciare il selettore nativo. */
+.time-grid{display:grid;grid-template-columns:1fr 1fr;gap:var(--space-3)}
+.time-cell{min-width:0}
+@media (max-width:360px){.time-grid{grid-template-columns:1fr}}
+
+.duration-readout{
+  display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-1);
+  margin:0 0 var(--space-3);padding-inline-start:var(--space-4);
+  min-height:1.4em;
+  font-size:var(--font-sm);color:var(--subtext1)
+}
+.duration-readout ion-icon{font-size:16px;color:var(--peach)}
+.duration-readout strong{color:var(--text)}
+.next-day-note{color:var(--lavender)}
+.duration-placeholder{color:var(--subtext0)}
+.field-hint{
+  margin:calc(-1 * var(--space-2)) 0 var(--space-3);
+  padding-inline-start:var(--space-4);
+  font-size:var(--font-xs);line-height:1.4;color:var(--subtext0)
+}
 
 /* Safe scroll padding (il FAB non c'è più: basta lo spazio di sicurezza) */
 .content-safe{padding-bottom:calc(var(--space-6) + env(safe-area-inset-bottom))}

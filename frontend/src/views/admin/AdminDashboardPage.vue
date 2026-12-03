@@ -61,6 +61,23 @@
             </ion-button>
           </section>
 
+          <!-- ── Dati raccolti ───────────────────────────────────────── -->
+          <!-- Ingresso alla consultazione dei dati: subito dopo i partecipanti,
+               perché è il lavoro quotidiano del ricercatore. -->
+          <section class="glass-card panel users-panel" aria-labelledby="data-heading">
+            <div class="users-text">
+              <h2 id="data-heading" class="section-title">Collected data</h2>
+              <p class="panel-note users-note">
+                Browse, filter and sort every activity logged by participants, and export
+                exactly what you see.
+              </p>
+            </div>
+            <ion-button fill="solid" class="data-cta" @click="goToData">
+              <ion-icon slot="start" :icon="gridOutline" aria-hidden="true" />
+              Browse activities
+            </ion-button>
+          </section>
+
           <!-- ── Metriche ────────────────────────────────────────────── -->
           <section aria-labelledby="metrics-heading">
             <h2 id="metrics-heading" class="section-title">Overview</h2>
@@ -171,6 +188,8 @@
               Activities are pseudonymised: they carry a numeric <code>user_id</code>, not an
               email. Join them with the users file on that column when identities are needed.
               The users file contains personal data — handle it accordingly.
+              To export only part of the activities (a participant, a period, a category),
+              use the filters in <a href="#" class="inline-link" @click.prevent="goToData">Collected data</a>.
             </p>
             <div class="export-actions">
               <ion-button
@@ -218,10 +237,11 @@ import {
   IonButtons, IonSpinner, alertController, onIonViewWillEnter, toastController
 } from '@ionic/vue';
 import {
-  alertCircleOutline, downloadOutline, exitOutline, hourglassOutline,
+  alertCircleOutline, downloadOutline, exitOutline, gridOutline, hourglassOutline,
   informationCircleOutline, keyOutline, peopleOutline
 } from 'ionicons/icons';
 import { api } from '@/composables/useApi';
+import { downloadBlob } from '@/composables/downloadBlob';
 import { useAuthStore } from '@/store/auth';
 
 interface DailyPoint {
@@ -352,25 +372,15 @@ async function loadPendingCount() {
 }
 
 const goToUsers = () => router.push({ name: 'AdminUsers' });
+const goToData = () => router.push({ name: 'AdminData' });
 const goToAbout = () => router.push({ name: 'About' });
 
-/**
- * Scarica un CSV. La richiesta passa dall'istanza axios autenticata, quindi non
- * si può usare un semplice link: il blob viene materializzato e rilasciato
- * subito dopo per non trattenere memoria.
- */
+/** Scarica un CSV completo (senza filtri: quelli stanno nella pagina dati). */
 async function download(kind: 'activities' | 'users') {
   downloading.value = kind;
   try {
     const response = await api.get(`/api/admin/export/${kind}.csv`, { responseType: 'blob' });
-    const url = URL.createObjectURL(new Blob([response.data], { type: 'text/csv;charset=utf-8' }));
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `chronogram-${kind}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
+    downloadBlob(new Blob([response.data], { type: 'text/csv;charset=utf-8' }), `chronogram-${kind}.csv`);
   } catch {
     const toast = await toastController.create({
       message: 'Export failed. Please try again.',
@@ -465,6 +475,17 @@ onUnmounted(() => {
 
 .users-note {
   margin-bottom: 0;
+}
+
+.data-cta {
+  --background: var(--mauve);
+  --color: var(--crust);
+  min-height: var(--touch-target);
+}
+
+.inline-link {
+  color: var(--peach);
+  text-decoration: underline;
 }
 
 /* Il badge non affida il significato al solo colore: porta parola e icona,

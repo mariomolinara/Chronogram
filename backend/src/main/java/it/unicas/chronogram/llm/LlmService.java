@@ -18,8 +18,10 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -55,11 +57,20 @@ public class LlmService {
     public static final String UNAVAILABLE_MESSAGE =
             "The AI assistant is temporarily unavailable. Please fill the form manually and try again later.";
 
-    private static final String SYSTEM_PROMPT = """
+    /** 24-hour "HH:mm"; anything else the model returns for a time is dropped. */
+    private static final Pattern TIME_PATTERN = Pattern.compile("^([01]\\d|2[0-3]):[0-5]\\d$");
+
+    private static final String PROMPT_INTRO = """
             You are an expert data extractor for a time-tracking app called Chronogram. \
             Analyze the user's input and extract the following fields as a flat JSON object: \
             name (string), durationMins (integer in minutes), details (string), pleasantness (integer from -3 to +3), \
-            activityTypeName (string), recurrence ('R' or 'E'), costEuro (string), and location (string). \
+            activityTypeName (string), recurrence ('R' or 'E'), costEuro (string), location (string), \
+            startTime (string) and endTime (string). \
+            startTime and endTime are 24-hour times in the format "HH:mm" (for example "09:30" or "18:05"); \
+            include them only when the user explicitly states when the activity started or ended, never guess them. \
+            """;
+
+    private static final String PROMPT_OUTRO = """
             If a value is not present, omit the key. \
             Respond with a single valid JSON object only. Do NOT include any explanations, comments, or markdown.""";
 
@@ -93,10 +104,13 @@ public class LlmService {
         }
 
         String model = resolveModel(requestedModel);
-        String content = messageContent(callProvider(prompt, model), model);
+        // Read once per call: the prompt lists the current catalogue and the
+        // answer is resolved against the same snapshot.
+        List<ActivityType> catalogue = activityTypeRepository.findAll();
+        String content = messageContent(callProvider(prompt, model, systemPrompt(catalogue)), model);
         log.debug("Raw LLM content: {}", content);
 
-        LlmResponse response = parseContent(content, model);
+        LlmResponse response = parseContent(content, model, catalogue);
         if (response.isEmpty()) {
             // Esito legittimo: il provider ha funzionato, la frase non conteneva
             // dati riconoscibili. Loggato a INFO e con un marcatore diverso dal
@@ -107,11 +121,11 @@ public class LlmService {
     }
 
     /** Esegue la chiamata HTTP; ogni fallimento diventa un 502 per il client. */
-    private String callProvider(String prompt, String model) {
+    private String callProvider(String prompt, String model, String systemPrompt) {
         Map<String, Object> body = Map.of(
                 "model", model,
-                "messages", java.util.List.of(
-                        Map.of("role", "system", "content", SYSTEM_PROMPT),
+                "messages", List.of(
+                        Map.of("role", "system", "content", systemPrompt),
                         Map.of("role", "user", "content", prompt == null ? "" : prompt)));
 
         try {
@@ -166,7 +180,27 @@ public class LlmService {
         return content.asText();
     }
 
-    private LlmResponse parseContent(String content, String model) {
+    /**
+     * The instructions sent to the model, including the allowed category names
+     * as they are in the database right now. Without the list the model invents
+     * names ("Sleep" for "Sleep/Rest") that never match the catalogue.
+     */
+    static String systemPrompt(List<ActivityType> catalogue) {
+        List<String> names = catalogue == null ? List.of() : catalogue.stream()
+                .map(ActivityType::getName)
+                .filter(StringUtils::hasText)
+                .map(String::trim)
+                .distinct()
+                .sorted(String.CASE_INSENSITIVE_ORDER)
+                .toList();
+        String categories = names.isEmpty() ? ""
+                : "activityTypeName must be exactly one of: "
+                + names.stream().map(n -> "\"" + n + "\"").collect(Collectors.joining(", "))
+                + ". ";
+        return PROMPT_INTRO + categories + PROMPT_OUTRO;
+    }
+
+    private LlmResponse parseContent(String content, String model, List<ActivityType> catalogue) {
         String json = extractJsonObject(content);
         JsonNode node;
         try {
@@ -179,7 +213,7 @@ public class LlmService {
             throw new UpstreamServiceException(UNAVAILABLE_MESSAGE, e);
         }
 
-        Integer activityTypeId = resolveActivityTypeId(text(node, "activityTypeName"));
+        Integer activityTypeId = resolveActivityTypeId(text(node, "activityTypeName"), catalogue);
 
         return new LlmResponse(
                 text(node, "name"),
@@ -189,7 +223,9 @@ public class LlmService {
                 activityTypeId,
                 text(node, "recurrence"),
                 node.hasNonNull("costEuro") ? node.get("costEuro").asText() : "",
-                text(node, "location"));
+                text(node, "location"),
+                time(node, "startTime"),
+                time(node, "endTime"));
     }
 
     private String resolveModel(String requested) {
@@ -202,11 +238,11 @@ public class LlmService {
         return props.getDefaultModel();
     }
 
-    private Integer resolveActivityTypeId(String name) {
+    private Integer resolveActivityTypeId(String name, List<ActivityType> catalogue) {
         if (!StringUtils.hasText(name)) {
             return null;
         }
-        Map<String, Integer> byName = activityTypeRepository.findAll().stream()
+        Map<String, Integer> byName = catalogue.stream()
                 .collect(Collectors.toMap(
                         t -> t.getName().trim().toLowerCase(Locale.ROOT),
                         ActivityType::getId,
@@ -228,5 +264,15 @@ public class LlmService {
 
     private String text(JsonNode node, String field) {
         return node.hasNonNull(field) ? node.get(field).asText() : null;
+    }
+
+    /** The field as "HH:mm", or null when absent or in any other format. */
+    private String time(JsonNode node, String field) {
+        String value = text(node, field);
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return TIME_PATTERN.matcher(trimmed).matches() ? trimmed : null;
     }
 }

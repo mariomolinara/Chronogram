@@ -43,6 +43,18 @@ public class Activity {
     @Column(name = "activity_date", nullable = false)
     private LocalDate activityDate;
 
+    /**
+     * Participant's local wall-clock start, stored as-is (no time-zone
+     * conversion). Null for activities logged with a duration only, including
+     * every row created before V9.
+     */
+    @Column(name = "start_time")
+    private LocalDateTime startTime;
+
+    /** Local wall-clock end; set together with {@link #startTime} or not at all. */
+    @Column(name = "end_time")
+    private LocalDateTime endTime;
+
     @Column(name = "duration_mins")
     private Integer durationMins;
 

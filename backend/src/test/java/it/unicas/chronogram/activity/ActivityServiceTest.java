@@ -3,6 +3,7 @@ package it.unicas.chronogram.activity;
 import it.unicas.chronogram.activity.dto.ActivityResponse;
 import it.unicas.chronogram.activity.dto.ActivityTypeResponse;
 import it.unicas.chronogram.activity.dto.CreateActivityRequest;
+import it.unicas.chronogram.activity.dto.RecentActivityResponse;
 import it.unicas.chronogram.activity.dto.UpdateActivityRequest;
 import it.unicas.chronogram.common.exception.ApiExceptions.ResourceNotFoundException;
 import it.unicas.chronogram.common.exception.ApiExceptions.ValidationException;
@@ -19,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Optional;
 
@@ -58,7 +60,7 @@ class ActivityServiceTest {
             return a;
         });
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 60, 2, "Office", "12.50", "  Team meeting ", "Weekly sync", "r");
+        CreateActivityRequest req = new CreateActivityRequest(3, 60, 2, "Office", "12.50", "  Team meeting ", "Weekly sync", "r", null, null);
         ActivityResponse response = activityService.create(55, req);
 
         ArgumentCaptor<Activity> captor = ArgumentCaptor.forClass(Activity.class);
@@ -86,7 +88,7 @@ class ActivityServiceTest {
     void createRejectsUnknownActivityType() {
         when(activityTypeRepository.findById(999)).thenReturn(Optional.empty());
 
-        CreateActivityRequest req = new CreateActivityRequest(999, 30, 0, null, null, null, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(999, 30, 0, null, null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.create(55, req))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Invalid activity type");
@@ -97,7 +99,7 @@ class ActivityServiceTest {
     void createRejectsNegativeCost() {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "-5", null, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "-5", null, null, null, null, null);
         assertThatThrownBy(() -> activityService.create(55, req))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("non-negative");
@@ -108,7 +110,7 @@ class ActivityServiceTest {
     void createRejectsNonNumericCost() {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "abc", null, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "abc", null, null, null, null, null);
         assertThatThrownBy(() -> activityService.create(55, req))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Invalid cost format");
@@ -119,7 +121,7 @@ class ActivityServiceTest {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, null, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, null, null, null, null, null);
         ActivityResponse response = activityService.create(55, req);
 
         assertThat(response.costEuro()).isNull();
@@ -144,7 +146,7 @@ class ActivityServiceTest {
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // only duration is provided; the rest stay untouched
-        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null);
         activityService.update(55, req);
 
         assertThat(existing.getDurationMins()).isEqualTo(90);
@@ -158,7 +160,7 @@ class ActivityServiceTest {
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // A client that predates the fields sends nothing; an emptied form sends "".
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, "   ", "", "");
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, "   ", "", "", null, null);
         ActivityResponse response = activityService.create(55, req);
 
         assertThat(response.name()).isNull();
@@ -177,7 +179,7 @@ class ActivityServiceTest {
 
         // details "" = the user cleared the notes; it must not be read as "not sent".
         UpdateActivityRequest req = new UpdateActivityRequest(200, null, null, null, null, null,
-                "Gym", "", "e");
+                "Gym", "", "e", null, null);
         activityService.update(55, req);
 
         assertThat(existing.getName()).isEqualTo("Gym");
@@ -194,7 +196,7 @@ class ActivityServiceTest {
         when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null);
         activityService.update(55, req);
 
         assertThat(existing.getName()).isEqualTo("Breakfast");
@@ -209,7 +211,7 @@ class ActivityServiceTest {
         when(activityTypeRepository.findById(9)).thenReturn(Optional.of(type(9)));
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, 9, null, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, 9, null, null, null, null, null, null, null, null, null);
         activityService.update(55, req);
 
         assertThat(existing.getActivityType().getId()).isEqualTo(9);
@@ -219,7 +221,7 @@ class ActivityServiceTest {
     void updateFailsWhenActivityNotOwned() {
         when(activityRepository.findByIdAndUserId(200, 77)).thenReturn(Optional.empty());
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.update(77, req))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(activityRepository, never()).save(any());
@@ -231,7 +233,7 @@ class ActivityServiceTest {
         when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
         when(activityTypeRepository.findById(999)).thenReturn(Optional.empty());
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, 999, null, null, null, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, 999, null, null, null, null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.update(55, req))
                 .isInstanceOf(ValidationException.class);
         verify(activityRepository, never()).save(any());
@@ -255,7 +257,7 @@ class ActivityServiceTest {
 
         assertThatThrownBy(() -> activityService.delete(77, 200))
                 .isInstanceOf(ResourceNotFoundException.class);
-        verify(activityRepository, never()).delete(any());
+        verify(activityRepository, never()).delete(any(Activity.class));
     }
 
     // ---- listByDate ----
@@ -301,5 +303,289 @@ class ActivityServiceTest {
         assertThat(result).hasSize(2);
         assertThat(result.get(0).name()).isEqualTo("Work");
         assertThat(result.get(0).isInstrumental()).isTrue();
+    }
+
+    // ---- start / end time ----
+
+    private CreateActivityRequest createWithTimes(Integer durationMins, LocalDateTime start, LocalDateTime end) {
+        return new CreateActivityRequest(3, durationMins, 1, null, null, "Sleep", null, "R", start, end);
+    }
+
+    private void stubCreate() {
+        when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
+    }
+
+    private void stubSave() {
+        when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    @Test
+    void createWithTimesDerivesDurationAndDateFromThem() {
+        stubCreate();
+        stubSave();
+        // Crosses midnight: the activity belongs to the day it started.
+        LocalDateTime start = LocalDate.now().minusDays(2).atTime(22, 30);
+        LocalDateTime end = start.plusMinutes(105);
+
+        // durationMins sent by the client is ignored when times are present.
+        ActivityResponse response = activityService.create(55, createWithTimes(5, start, end));
+
+        ArgumentCaptor<Activity> captor = ArgumentCaptor.forClass(Activity.class);
+        verify(activityRepository).save(captor.capture());
+        Activity saved = captor.getValue();
+        assertThat(saved.getStartTime()).isEqualTo(start);
+        assertThat(saved.getEndTime()).isEqualTo(end);
+        assertThat(saved.getDurationMins()).isEqualTo(105);
+        assertThat(saved.getActivityDate()).isEqualTo(start.toLocalDate());
+        assertThat(response.startTime()).isEqualTo(start);
+        assertThat(response.endTime()).isEqualTo(end);
+    }
+
+    @Test
+    void createWithoutTimesKeepsTheLegacyBehaviour() {
+        stubCreate();
+        stubSave();
+
+        ActivityResponse response = activityService.create(55, createWithTimes(40, null, null));
+
+        assertThat(response.durationMins()).isEqualTo(40);
+        assertThat(response.activityDate()).isEqualTo(LocalDate.now());
+        assertThat(response.startTime()).isNull();
+        assertThat(response.endTime()).isNull();
+    }
+
+    @Test
+    void createRejectsAStartTimeWithoutEndTime() {
+        stubCreate();
+        LocalDateTime start = LocalDateTime.now().minusHours(2);
+
+        assertThatThrownBy(() -> activityService.create(55, createWithTimes(30, start, null)))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("together");
+        verify(activityRepository, never()).save(any());
+    }
+
+    @Test
+    void createRejectsAnEndTimeWithoutStartTime() {
+        stubCreate();
+        LocalDateTime end = LocalDateTime.now().minusHours(2);
+
+        assertThatThrownBy(() -> activityService.create(55, createWithTimes(30, null, end)))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("together");
+        verify(activityRepository, never()).save(any());
+    }
+
+    @Test
+    void createRejectsAnEndTimeEqualToTheStartTime() {
+        stubCreate();
+        LocalDateTime start = LocalDateTime.now().minusHours(2);
+
+        assertThatThrownBy(() -> activityService.create(55, createWithTimes(30, start, start)))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("End time must be after start time");
+    }
+
+    @Test
+    void createRejectsAnEndTimeBeforeTheStartTime() {
+        stubCreate();
+        LocalDateTime start = LocalDateTime.now().minusHours(2);
+
+        assertThatThrownBy(() -> activityService.create(55, createWithTimes(30, start, start.minusMinutes(1))))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("End time must be after start time");
+    }
+
+    @Test
+    void createRejectsASpanLongerThan24Hours() {
+        stubCreate();
+        LocalDateTime start = LocalDateTime.now().minusDays(3);
+
+        assertThatThrownBy(() -> activityService.create(55, createWithTimes(30, start, start.plusMinutes(1441))))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("24 hours");
+    }
+
+    @Test
+    void createAcceptsExactly24Hours() {
+        stubCreate();
+        stubSave();
+        LocalDateTime start = LocalDateTime.now().minusDays(3).withSecond(0).withNano(0);
+
+        ActivityResponse response = activityService.create(55, createWithTimes(null, start, start.plusMinutes(1440)));
+
+        assertThat(response.durationMins()).isEqualTo(1440);
+    }
+
+    @Test
+    void createRejectsAStartTimeMoreThanOneDayAhead() {
+        stubCreate();
+        LocalDateTime start = LocalDateTime.now().plusDays(1).plusHours(1);
+
+        assertThatThrownBy(() -> activityService.create(55, createWithTimes(30, start, start.plusMinutes(30))))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("future");
+    }
+
+    @Test
+    void createToleratesAStartTimeSlightlyAheadOfTheServerClock() {
+        // Participant in a time zone ahead of the server: allowed, on purpose.
+        stubCreate();
+        stubSave();
+        LocalDateTime start = LocalDateTime.now().plusHours(5);
+
+        ActivityResponse response = activityService.create(55, createWithTimes(null, start, start.plusMinutes(30)));
+
+        assertThat(response.durationMins()).isEqualTo(30);
+    }
+
+    private UpdateActivityRequest updateTimes(Integer durationMins, LocalDateTime start, LocalDateTime end) {
+        return new UpdateActivityRequest(200, null, durationMins, null, null, null, null, null, null, start, end);
+    }
+
+    @Test
+    void updateWithBothTimesRecomputesDurationAndDate() {
+        Activity existing = ownedActivity();
+        existing.setActivityDate(LocalDate.now());
+        when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
+        stubSave();
+        LocalDateTime start = LocalDate.now().minusDays(1).atTime(8, 0);
+
+        ActivityResponse response = activityService.update(55, updateTimes(999, start, start.plusMinutes(75)));
+
+        assertThat(existing.getDurationMins()).isEqualTo(75);
+        assertThat(existing.getActivityDate()).isEqualTo(start.toLocalDate());
+        assertThat(existing.getStartTime()).isEqualTo(start);
+        assertThat(existing.getEndTime()).isEqualTo(start.plusMinutes(75));
+        assertThat(response.startTime()).isEqualTo(start);
+    }
+
+    @Test
+    void updateWithoutTimesLeavesStoredTimesUntouched() {
+        Activity existing = ownedActivity();
+        LocalDateTime start = LocalDate.now().minusDays(1).atTime(8, 0);
+        existing.setStartTime(start);
+        existing.setEndTime(start.plusMinutes(30));
+        existing.setActivityDate(start.toLocalDate());
+        when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
+        stubSave();
+
+        activityService.update(55, updateTimes(null, null, null));
+
+        assertThat(existing.getStartTime()).isEqualTo(start);
+        assertThat(existing.getEndTime()).isEqualTo(start.plusMinutes(30));
+        assertThat(existing.getActivityDate()).isEqualTo(start.toLocalDate());
+        assertThat(existing.getDurationMins()).isEqualTo(30);
+    }
+
+    @Test
+    void updateRejectsOnlyOneTime() {
+        Activity existing = ownedActivity();
+        when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
+
+        assertThatThrownBy(() -> activityService.update(55,
+                updateTimes(null, null, LocalDateTime.now().minusHours(1))))
+                .isInstanceOf(ValidationException.class)
+                .hasMessageContaining("together");
+        verify(activityRepository, never()).save(any());
+    }
+
+    @Test
+    void updateAppliesTheSameSpanRuleAsCreate() {
+        Activity existing = ownedActivity();
+        when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
+        LocalDateTime start = LocalDateTime.now().minusDays(3);
+
+        assertThatThrownBy(() -> activityService.update(55, updateTimes(null, start, start.plusHours(25))))
+                .isInstanceOf(ValidationException.class);
+        verify(activityRepository, never()).save(any());
+    }
+
+    // ---- listByDate ordering ----
+
+    private Activity at(int id, LocalDateTime start, LocalDateTime createdAt) {
+        Activity a = ownedActivity();
+        a.setId(id);
+        a.setStartTime(start);
+        a.setEndTime(start == null ? null : start.plusMinutes(10));
+        a.setCreatedAt(createdAt);
+        return a;
+    }
+
+    @Test
+    void listByDateOrdersByStartTimeFallingBackToCreationTimeForLegacyRows() {
+        LocalDate day = LocalDate.of(2026, 12, 1);
+        // Repository order (createdAt asc) differs from the expected chronology.
+        Activity legacyAt8 = at(1, null, day.atTime(8, 0));
+        Activity startAt930 = at(2, day.atTime(9, 30), day.atTime(9, 31));
+        Activity legacyAt10 = at(3, null, day.atTime(10, 0));
+        Activity startAt7LoggedAtNoon = at(4, day.atTime(7, 0), day.atTime(12, 0));
+        when(activityRepository.findByUserIdAndActivityDateOrderByCreatedAtAsc(55, day))
+                .thenReturn(List.of(legacyAt8, startAt930, legacyAt10, startAt7LoggedAtNoon));
+
+        List<ActivityResponse> result = activityService.listByDate(55, "2026-12-01");
+
+        assertThat(result).extracting(ActivityResponse::activityId).containsExactly(4, 1, 2, 3);
+    }
+
+    // ---- recent ----
+
+    private Activity named(int id, String name, int typeId) {
+        Activity a = new Activity();
+        a.setId(id);
+        a.setUserId(55);
+        a.setName(name);
+        a.setActivityType(type(typeId));
+        a.setDurationMins(id);
+        a.setPleasantness(3);
+        a.setCostEuro(new BigDecimal("2.50"));
+        a.setLocation("Home");
+        a.setRecurrence("R");
+        return a;
+    }
+
+    @Test
+    void recentDeduplicatesByNameAndCategoryKeepingTheMostRecent() {
+        when(activityRepository.findTop200ByUserIdAndNameIsNotNullOrderByCreatedAtDescIdDesc(55)).thenReturn(List.of(
+                named(50, "Breakfast", 3),
+                named(40, "  breakfast ", 3),   // same activity, older
+                named(30, "Breakfast", 9),      // same name, other category: distinct
+                named(20, "   ", 3),            // blank name: never a shortcut
+                named(10, "Gym", 3)));
+
+        List<RecentActivityResponse> recent = activityService.recent(55, null);
+
+        assertThat(recent).extracting(RecentActivityResponse::name)
+                .containsExactly("Breakfast", "Breakfast", "Gym");
+        assertThat(recent.get(0).durationMins()).isEqualTo(50); // the most recent copy
+        assertThat(recent.get(0).activityTypeId()).isEqualTo(3);
+        assertThat(recent.get(0).activityTypeName()).isEqualTo("Work");
+        assertThat(recent.get(0).costEuro()).isEqualTo("2.50");
+        assertThat(recent.get(1).activityTypeId()).isEqualTo(9);
+    }
+
+    private List<Activity> distinctActivities(int count) {
+        return java.util.stream.IntStream.rangeClosed(1, count)
+                .mapToObj(i -> named(i, "Activity " + i, 3))
+                .toList();
+    }
+
+    @Test
+    void recentDefaultsToEightAndClampsTheLimit() {
+        when(activityRepository.findTop200ByUserIdAndNameIsNotNullOrderByCreatedAtDescIdDesc(55))
+                .thenReturn(distinctActivities(30));
+
+        assertThat(activityService.recent(55, null)).hasSize(8);
+        assertThat(activityService.recent(55, 0)).hasSize(1);
+        assertThat(activityService.recent(55, -4)).hasSize(1);
+        assertThat(activityService.recent(55, 5)).hasSize(5);
+        assertThat(activityService.recent(55, 500)).hasSize(20);
+    }
+
+    @Test
+    void recentIsEmptyForAUserWithNoNamedActivities() {
+        when(activityRepository.findTop200ByUserIdAndNameIsNotNullOrderByCreatedAtDescIdDesc(55)).thenReturn(List.of());
+
+        assertThat(activityService.recent(55, 8)).isEmpty();
     }
 }

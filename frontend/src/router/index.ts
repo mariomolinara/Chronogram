@@ -142,6 +142,12 @@ const routes: Array<RouteRecordRaw> = [
     meta: { requiresAdmin: true }
   },
   {
+    path: '/admin/data',
+    name: 'AdminData',
+    component: () => import('@/views/admin/AdminDataPage.vue'),
+    meta: { requiresAdmin: true }
+  },
+  {
     path: '/admin/credentials',
     name: 'AdminCredentials',
     component: () => import('@/views/admin/AdminCredentialsPage.vue'),

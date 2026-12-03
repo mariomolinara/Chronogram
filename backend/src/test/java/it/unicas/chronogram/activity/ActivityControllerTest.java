@@ -3,6 +3,8 @@ package it.unicas.chronogram.activity;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import it.unicas.chronogram.activity.dto.ActivityResponse;
 import it.unicas.chronogram.activity.dto.CreateActivityRequest;
+import it.unicas.chronogram.activity.dto.RecentActivityResponse;
+import it.unicas.chronogram.activity.dto.UpdateActivityRequest;
 import it.unicas.chronogram.common.GlobalExceptionHandler;
 import it.unicas.chronogram.common.exception.ApiExceptions.ResourceNotFoundException;
 import it.unicas.chronogram.common.exception.ApiExceptions.ValidationException;
@@ -22,6 +24,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.test.web.servlet.MockMvc;
 
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
@@ -29,9 +32,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -62,7 +67,7 @@ class ActivityControllerTest {
         return new ActivityResponse(
                 100, LocalDate.of(2026, 7, 31), 60, 2, "Office", "12.50",
                 55, 3, null, null, "Work", "Working", true, false,
-                "Team meeting", "Weekly sync", "R");
+                "Team meeting", "Weekly sync", "R", null, null);
     }
 
     private String json(Object body) throws Exception {
@@ -190,6 +195,142 @@ class ActivityControllerTest {
 
         mockMvc.perform(post("/api/activities/create").with(csrf())
                         .contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isUnauthorized());
+    }
+
+    // ---- start / end time ----
+
+    private ActivityResponse timedResponse() {
+        return new ActivityResponse(
+                100, LocalDate.of(2026, 12, 3), 60, 2, "Office", "12.50",
+                55, 3, LocalDateTime.of(2026, 12, 3, 11, 5, 0), null, "Work", "Working", true, false,
+                "Team meeting", "Weekly sync", "R",
+                LocalDateTime.of(2026, 12, 3, 10, 0), LocalDateTime.of(2026, 12, 3, 11, 0));
+    }
+
+    @Test
+    void createBindsStartAndEndTimeWithAndWithoutSeconds() throws Exception {
+        when(activityService.create(eq(55), any())).thenReturn(timedResponse());
+        Map<String, Object> body = Map.of(
+                "activityTypeId", 3, "pleasantness", 2,
+                "startTime", "2026-12-03T10:00:00",
+                "endTime", "2026-12-03T11:00"); // no seconds: accepted too
+
+        mockMvc.perform(post("/api/activities/create").with(authentication(principal())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isOk())
+                // Serialised as ISO strings, like createdAt - not as [y,m,d,h,m] arrays.
+                .andExpect(jsonPath("$.data.startTime").value("2026-12-03T10:00:00"))
+                .andExpect(jsonPath("$.data.endTime").value("2026-12-03T11:00:00"))
+                .andExpect(jsonPath("$.data.createdAt").value("2026-12-03T11:05:00"));
+
+        ArgumentCaptor<CreateActivityRequest> captor = ArgumentCaptor.forClass(CreateActivityRequest.class);
+        verify(activityService).create(eq(55), captor.capture());
+        assertThat(captor.getValue().startTime()).isEqualTo(LocalDateTime.of(2026, 12, 3, 10, 0));
+        assertThat(captor.getValue().endTime()).isEqualTo(LocalDateTime.of(2026, 12, 3, 11, 0));
+    }
+
+    @Test
+    void createWithoutTimesBindsThemAsNull() throws Exception {
+        when(activityService.create(eq(55), any())).thenReturn(sampleResponse());
+        Map<String, Object> body = Map.of("activityTypeId", 3, "durationMins", 60);
+
+        mockMvc.perform(post("/api/activities/create").with(authentication(principal())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.startTime").doesNotExist());
+
+        ArgumentCaptor<CreateActivityRequest> captor = ArgumentCaptor.forClass(CreateActivityRequest.class);
+        verify(activityService).create(eq(55), captor.capture());
+        assertThat(captor.getValue().startTime()).isNull();
+        assertThat(captor.getValue().endTime()).isNull();
+    }
+
+    @Test
+    void createRejectsAMalformedStartTimeWith400() throws Exception {
+        Map<String, Object> body = Map.of("activityTypeId", 3,
+                "startTime", "03/12/2026 10:00", "endTime", "2026-12-03T11:00:00");
+
+        mockMvc.perform(post("/api/activities/create").with(authentication(principal())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+
+        verify(activityService, never()).create(any(), any());
+    }
+
+    @Test
+    void createMapsATimeRuleViolationTo400() throws Exception {
+        when(activityService.create(eq(55), any()))
+                .thenThrow(new ValidationException("End time must be after start time."));
+        Map<String, Object> body = Map.of("activityTypeId", 3,
+                "startTime", "2026-12-03T11:00:00", "endTime", "2026-12-03T10:00:00");
+
+        mockMvc.perform(post("/api/activities/create").with(authentication(principal())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message").value("End time must be after start time."));
+    }
+
+    @Test
+    void updateBindsStartAndEndTime() throws Exception {
+        when(activityService.update(eq(55), any())).thenReturn(timedResponse());
+        Map<String, Object> body = Map.of("activityId", 100,
+                "startTime", "2026-12-03T10:00:00", "endTime", "2026-12-03T11:00:00");
+
+        mockMvc.perform(post("/api/activities/update").with(authentication(principal())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isOk());
+
+        ArgumentCaptor<UpdateActivityRequest> captor = ArgumentCaptor.forClass(UpdateActivityRequest.class);
+        verify(activityService).update(eq(55), captor.capture());
+        assertThat(captor.getValue().startTime()).isEqualTo(LocalDateTime.of(2026, 12, 3, 10, 0));
+        assertThat(captor.getValue().endTime()).isEqualTo(LocalDateTime.of(2026, 12, 3, 11, 0));
+    }
+
+    // ---- recent ----
+
+    @Test
+    void recentReturnsTemplatesForThePrincipalWithoutPleasantnessOrTimes() throws Exception {
+        when(activityService.recent(55, 5)).thenReturn(List.of(new RecentActivityResponse(
+                "Breakfast", "At the bar", 3, "Meals", "R", "Home", 20, "2.50")));
+
+        mockMvc.perform(get("/api/activities/recent").param("limit", "5").with(authentication(principal())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.success").value(true))
+                .andExpect(jsonPath("$.data[0].name").value("Breakfast"))
+                .andExpect(jsonPath("$.data[0].details").value("At the bar"))
+                .andExpect(jsonPath("$.data[0].activityTypeId").value(3))
+                .andExpect(jsonPath("$.data[0].activityTypeName").value("Meals"))
+                .andExpect(jsonPath("$.data[0].recurrence").value("R"))
+                .andExpect(jsonPath("$.data[0].location").value("Home"))
+                .andExpect(jsonPath("$.data[0].durationMins").value(20))
+                .andExpect(jsonPath("$.data[0].costEuro").value("2.50"))
+                .andExpect(jsonPath("$.data[0].pleasantness").doesNotExist())
+                .andExpect(jsonPath("$.data[0].startTime").doesNotExist());
+    }
+
+    @Test
+    void recentPassesANullLimitWhenAbsent() throws Exception {
+        when(activityService.recent(55, null)).thenReturn(List.of());
+
+        mockMvc.perform(get("/api/activities/recent").with(authentication(principal())))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data").isArray());
+
+        verify(activityService).recent(55, null);
+    }
+
+    @Test
+    void recentRejectsANonNumericLimitWith400() throws Exception {
+        mockMvc.perform(get("/api/activities/recent").param("limit", "many").with(authentication(principal())))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.success").value(false));
+    }
+
+    @Test
+    void recentRequiresAuthentication() throws Exception {
+        mockMvc.perform(get("/api/activities/recent"))
                 .andExpect(status().isUnauthorized());
     }
 

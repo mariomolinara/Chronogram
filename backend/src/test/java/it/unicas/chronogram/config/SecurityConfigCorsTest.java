@@ -173,6 +173,22 @@ class SecurityConfigCorsTest {
                 .andExpect(jsonPath("$.success").value(false));
     }
 
+    /** The researcher's data view and its filtered export are admin-only too. */
+    @Test
+    void researcherDataViewIsForbiddenForAnOrdinaryUser() throws Exception {
+        for (String path : new String[] {"/api/admin/activities", "/api/admin/activities/filters",
+                "/api/admin/export/activities.csv"}) {
+            mockMvc.perform(get(path).param("userId", "7").with(user("ada@example.com").roles("USER")))
+                    .andExpect(status().isForbidden());
+        }
+    }
+
+    @Test
+    void recentActivitiesRequireAToken() throws Exception {
+        mockMvc.perform(get("/api/activities/recent"))
+                .andExpect(status().isUnauthorized());
+    }
+
     @Test
     void optionsPreflightIsPermittedWithoutAuthentication() throws Exception {
         // OPTIONS /** is explicitly permitAll so browsers can preflight protected routes.

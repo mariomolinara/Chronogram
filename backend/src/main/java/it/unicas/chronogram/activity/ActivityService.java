@@ -13,11 +13,15 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 /**
  * Business logic for activity CRUD and the activity-type catalog. Ownership is
@@ -27,6 +31,17 @@ import java.util.Locale;
 public class ActivityService {
 
     private static final Logger log = LoggerFactory.getLogger(ActivityService.class);
+
+    /** Longest accepted start-to-end span. */
+    static final long MAX_SPAN_MINUTES = 24 * 60;
+    static final int DEFAULT_RECENT_LIMIT = 8;
+    static final int MAX_RECENT_LIMIT = 20;
+
+    /** Start time when recorded, otherwise creation time; nulls last, then id. */
+    private static final Comparator<Activity> CHRONOLOGICAL = Comparator
+            .comparing((Activity a) -> a.getStartTime() != null ? a.getStartTime() : a.getCreatedAt(),
+                    Comparator.nullsLast(Comparator.naturalOrder()))
+            .thenComparing(Activity::getId, Comparator.nullsLast(Comparator.naturalOrder()));
 
     private final ActivityRepository activityRepository;
     private final ActivityTypeRepository activityTypeRepository;
@@ -47,6 +62,9 @@ public class ActivityService {
         activity.setActivityType(type);
         activity.setActivityDate(LocalDate.now());
         activity.setDurationMins(req.durationMins());
+        // Times, when sent, override the two lines above: they are the better
+        // source for both the duration and the day the activity belongs to.
+        applyTimes(activity, req.startTime(), req.endTime());
         activity.setPleasantness(req.pleasantness());
         activity.setLocation(req.location());
         activity.setCostEuro(parseCost(req.costEuro()));
@@ -72,6 +90,8 @@ public class ActivityService {
         if (req.durationMins() != null) {
             activity.setDurationMins(req.durationMins());
         }
+        // After durationMins on purpose: when times are sent, they win.
+        applyTimes(activity, req.startTime(), req.endTime());
         if (req.pleasantness() != null) {
             activity.setPleasantness(req.pleasantness());
         }
@@ -107,13 +127,47 @@ public class ActivityService {
         log.info("Activity id={} deleted for user_id={}", activityId, userId);
     }
 
+    /**
+     * The day's activities in chronological order: by start time where the
+     * participant recorded one, by creation time for legacy rows without times.
+     * Sorted here rather than in SQL - a day holds a handful of rows, and a
+     * COALESCE ordering would be one more query only CI could verify.
+     */
     @Transactional(readOnly = true)
     public List<ActivityResponse> listByDate(Integer userId, String activityDate) {
         LocalDate date = parseDate(activityDate);
         return activityRepository.findByUserIdAndActivityDateOrderByCreatedAtAsc(userId, date)
                 .stream()
+                .sorted(CHRONOLOGICAL)
                 .map(ActivityResponse::from)
                 .toList();
+    }
+
+    /**
+     * Distinct activities the user logged recently, most recent first, so that a
+     * repeated activity can be re-logged in one tap. Two entries are the same
+     * activity when they share the (trimmed, case-insensitive) name and the
+     * category; the most recent occurrence wins.
+     */
+    @Transactional(readOnly = true)
+    public List<RecentActivityResponse> recent(Integer userId, Integer limit) {
+        int max = limit == null ? DEFAULT_RECENT_LIMIT
+                : Math.max(1, Math.min(limit, MAX_RECENT_LIMIT));
+
+        Map<RecentKey, RecentActivityResponse> unique = new LinkedHashMap<>();
+        for (Activity a : activityRepository.findTop200ByUserIdAndNameIsNotNullOrderByCreatedAtDescIdDesc(userId)) {
+            String name = trimToNull(a.getName());
+            if (name == null) {
+                continue;
+            }
+            Integer typeId = a.getActivityType() == null ? null : a.getActivityType().getId();
+            RecentKey key = new RecentKey(name.toLowerCase(Locale.ROOT), typeId);
+            unique.putIfAbsent(key, RecentActivityResponse.from(a));
+            if (unique.size() >= max) {
+                break;
+            }
+        }
+        return List.copyOf(unique.values());
     }
 
     @Transactional(readOnly = true)
@@ -122,6 +176,41 @@ public class ActivityService {
                 .stream()
                 .map(ActivityTypeResponse::from)
                 .toList();
+    }
+
+    /** De-duplication key for {@link #recent}: normalised name plus category. */
+    private record RecentKey(String name, Integer activityTypeId) {
+    }
+
+    /**
+     * Applies a start / end pair, or nothing when both are null. When both are
+     * present they become the source of truth for {@code durationMins} and
+     * {@code activityDate}. Times are local wall-clock values and are stored
+     * as-is.
+     */
+    private static void applyTimes(Activity activity, LocalDateTime start, LocalDateTime end) {
+        if (start == null && end == null) {
+            return;
+        }
+        if (start == null || end == null) {
+            throw new ValidationException("Start time and end time must be provided together.");
+        }
+        if (!end.isAfter(start)) {
+            throw new ValidationException("End time must be after start time.");
+        }
+        long minutes = Duration.between(start, end).toMinutes();
+        if (minutes > MAX_SPAN_MINUTES) {
+            throw new ValidationException("An activity cannot last more than 24 hours.");
+        }
+        // Lenient by a whole day: the participant's clock and the server's may
+        // sit in different time zones, and the time is never converted.
+        if (start.isAfter(LocalDateTime.now().plusDays(1))) {
+            throw new ValidationException("Start time cannot be in the future.");
+        }
+        activity.setStartTime(start);
+        activity.setEndTime(end);
+        activity.setDurationMins((int) minutes);
+        activity.setActivityDate(start.toLocalDate());
     }
 
     private ActivityType requireActivityType(Integer activityTypeId) {

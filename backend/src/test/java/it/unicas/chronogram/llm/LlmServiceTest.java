@@ -377,4 +377,118 @@ class LlmServiceTest {
 
         server.verify();
     }
+
+    // ---- catalogue in the system prompt ----
+
+    private String systemPromptSent(org.springframework.http.client.ClientHttpRequest request) throws java.io.IOException {
+        String body = ((org.springframework.mock.http.client.MockClientHttpRequest) request).getBodyAsString();
+        return new ObjectMapper().readTree(body).path("messages").path(0).path("content").asText();
+    }
+
+    @Test
+    void systemPromptListsTheCurrentCategoryNamesSoNewOnesCanBeMatched() {
+        org.mockito.Mockito.when(activityTypeRepository.findAll())
+                .thenReturn(List.of(type(7, "Work"), type(8, "Sleep/Rest"), type(9, "Household/Chores")));
+        java.util.concurrent.atomic.AtomicReference<String> sentPrompt = new java.util.concurrent.atomic.AtomicReference<>();
+
+        server.expect(requestTo(API_URL))
+                .andExpect(request -> sentPrompt.set(systemPromptSent(request)))
+                .andRespond(withSuccess(chatCompletion("{\"name\":\"Nap\",\"activityTypeName\":\"Sleep/Rest\"}"),
+                        MediaType.APPLICATION_JSON));
+
+        LlmResponse res = service.extract("I took a nap", null);
+
+        server.verify();
+        assertThat(sentPrompt.get())
+                .contains("activityTypeName must be exactly one of: \"Household/Chores\", \"Sleep/Rest\", \"Work\".")
+                .contains("\"HH:mm\"");
+        // The category added in V8 is now resolved instead of being dropped.
+        assertThat(res.activityTypeId()).isEqualTo(8);
+    }
+
+    @Test
+    void theCatalogueIsReadOncePerCall() {
+        org.mockito.Mockito.when(activityTypeRepository.findAll()).thenReturn(List.of(type(7, "Work")));
+        server.expect(requestTo(API_URL))
+                .andRespond(withSuccess(chatCompletion("{\"activityTypeName\":\"work\"}"), MediaType.APPLICATION_JSON));
+
+        LlmResponse res = service.extract("worked", null);
+
+        assertThat(res.activityTypeId()).isEqualTo(7);
+        org.mockito.Mockito.verify(activityTypeRepository, org.mockito.Mockito.times(1)).findAll();
+    }
+
+    @Test
+    void systemPromptWithAnEmptyCatalogueOmitsTheCategoryList() {
+        String prompt = LlmService.systemPrompt(List.of());
+
+        assertThat(prompt).doesNotContain("exactly one of");
+        assertThat(prompt).contains("startTime").contains("endTime").contains("Respond with a single valid JSON object");
+    }
+
+    // ---- start / end time ----
+
+    private LlmResponse extractTimes(String startJson, String endJson) {
+        String content = "{\"name\":\"Sleep\",\"startTime\":" + startJson + ",\"endTime\":" + endJson + "}";
+        server.expect(requestTo(API_URL))
+                .andRespond(withSuccess(chatCompletion(content), MediaType.APPLICATION_JSON));
+        return service.extract("I slept", null);
+    }
+
+    @Test
+    void wellFormedTimesAreReturned() {
+        LlmResponse res = extractTimes("\"23:00\"", "\"07:15\"");
+
+        assertThat(res.startTime()).isEqualTo("23:00");
+        assertThat(res.endTime()).isEqualTo("07:15");
+    }
+
+    @Test
+    void timesAreTrimmedBeforeValidation() {
+        LlmResponse res = extractTimes("\" 09:30 \"", "\"10:00\"");
+
+        assertThat(res.startTime()).isEqualTo("09:30");
+    }
+
+    @Test
+    void timesNotInHourMinuteFormatAreDropped() {
+        assertThat(extractTimes("\"9:30\"", "\"24:00\"").startTime()).isNull();
+    }
+
+    @Test
+    void outOfRangeOrFreeTextTimesAreDropped() {
+        LlmResponse res = extractTimes("\"24:00\"", "\"noon\"");
+
+        assertThat(res.startTime()).isNull();
+        assertThat(res.endTime()).isNull();
+        assertThat(res.name()).isEqualTo("Sleep"); // the rest of the extraction survives
+    }
+
+    @Test
+    void timesWithSecondsOrAmPmAreDropped() {
+        LlmResponse res = extractTimes("\"10:00:00\"", "\"11:00 PM\"");
+
+        assertThat(res.startTime()).isNull();
+        assertThat(res.endTime()).isNull();
+    }
+
+    @Test
+    void absentTimesAreNull() {
+        server.expect(requestTo(API_URL))
+                .andRespond(withSuccess(chatCompletion("{\"name\":\"Reading\"}"), MediaType.APPLICATION_JSON));
+
+        LlmResponse res = service.extract("read", null);
+
+        assertThat(res.startTime()).isNull();
+        assertThat(res.endTime()).isNull();
+    }
+
+    @Test
+    void anExtractionWithOnlyTimesIsNotEmpty() {
+        assertThat(new LlmResponse(null, null, null, null, null, null, "", null, "10:00", null).isEmpty()).isFalse();
+        assertThat(new LlmResponse(null, null, null, null, null, null, "", null, null, "11:00").isEmpty()).isFalse();
+        assertThat(LlmResponse.empty().isEmpty()).isTrue();
+        assertThat(LlmResponse.empty().startTime()).isNull();
+        assertThat(LlmResponse.empty().endTime()).isNull();
+    }
 }

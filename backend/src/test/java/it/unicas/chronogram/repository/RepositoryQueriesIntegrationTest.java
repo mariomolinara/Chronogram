@@ -1,5 +1,8 @@
 package it.unicas.chronogram.repository;
 
+import it.unicas.chronogram.admin.AdminService;
+import it.unicas.chronogram.admin.dto.AdminActivityPageResponse;
+import it.unicas.chronogram.admin.dto.AdminActivityResponse;
 import it.unicas.chronogram.domain.AccountStatus;
 import it.unicas.chronogram.domain.Activity;
 import it.unicas.chronogram.domain.ActivityType;
@@ -7,6 +10,8 @@ import it.unicas.chronogram.domain.PasswordResetToken;
 import it.unicas.chronogram.domain.Role;
 import it.unicas.chronogram.domain.UserAuth;
 import it.unicas.chronogram.domain.UserProfile;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -79,6 +84,8 @@ class RepositoryQueriesIntegrationTest {
     @Autowired private ActivityRepository activityRepository;
     @Autowired private ActivityTypeRepository activityTypeRepository;
     @Autowired private PasswordResetTokenRepository tokenRepository;
+    @Autowired private AdminService adminService;
+    @PersistenceContext private EntityManager entityManager;
 
     private UserAuth persistUser(String email) {
         UserAuth user = new UserAuth();
@@ -318,5 +325,178 @@ class RepositoryQueriesIntegrationTest {
         assertThat(deleted).isEqualTo(1);
         assertThat(tokenRepository.findBySelector("expired-sel")).isEmpty();
         assertThat(tokenRepository.findBySelector("fresh-sel")).isPresent();
+    }
+
+    // ---- V9: start / end time ----
+
+    /**
+     * The V9 columns must round-trip a LocalDateTime unchanged (DATETIME, no
+     * zone conversion). The persistence context is cleared so the value really
+     * comes back from MySQL rather than from the first-level cache.
+     */
+    @Test
+    void startAndEndTimeRoundTripThroughTheDatabase() {
+        ActivityType type = activityTypeRepository.findAllByOrderByNameAsc().get(0);
+        UserAuth owner = persistUser("times@example.com");
+        Activity a = new Activity();
+        a.setUserId(owner.getUserId());
+        a.setActivityType(type);
+        a.setActivityDate(LocalDate.of(2026, 8, 1));
+        a.setStartTime(LocalDateTime.of(2026, 8, 1, 22, 30));
+        a.setEndTime(LocalDateTime.of(2026, 8, 2, 0, 15));
+        a.setDurationMins(105);
+        Integer id = activityRepository.saveAndFlush(a).getId();
+        entityManager.clear();
+
+        Activity reloaded = activityRepository.findById(id).orElseThrow();
+
+        assertThat(reloaded.getStartTime()).isEqualTo(LocalDateTime.of(2026, 8, 1, 22, 30));
+        assertThat(reloaded.getEndTime()).isEqualTo(LocalDateTime.of(2026, 8, 2, 0, 15));
+    }
+
+    // ---- recent activities ----
+
+    @Test
+    void latestNamedActivitiesAreNewestFirstAndSkipUnnamedOnes() {
+        ActivityType type = activityTypeRepository.findAllByOrderByNameAsc().get(0);
+        UserAuth owner = persistUser("recent@example.com");
+        UserAuth other = persistUser("recent-other@example.com");
+
+        Activity older = persistActivity(owner.getUserId(), type, LocalDate.of(2026, 8, 1),
+                LocalDateTime.of(2026, 8, 1, 8, 0));
+        older.setName("Breakfast");
+        activityRepository.saveAndFlush(older);
+        Activity newer = persistActivity(owner.getUserId(), type, LocalDate.of(2026, 8, 2),
+                LocalDateTime.of(2026, 8, 2, 8, 0));
+        newer.setName("Gym");
+        activityRepository.saveAndFlush(newer);
+        // Unnamed (legacy) and someone else's: both excluded.
+        persistActivity(owner.getUserId(), type, LocalDate.of(2026, 8, 3), LocalDateTime.of(2026, 8, 3, 8, 0));
+        Activity foreign = persistActivity(other.getUserId(), type, LocalDate.of(2026, 8, 4),
+                LocalDateTime.of(2026, 8, 4, 8, 0));
+        foreign.setName("Not mine");
+        activityRepository.saveAndFlush(foreign);
+
+        List<Activity> result = activityRepository
+                .findTop200ByUserIdAndNameIsNotNullOrderByCreatedAtDescIdDesc(owner.getUserId());
+
+        assertThat(result).extracting(Activity::getId).containsExactly(newer.getId(), older.getId());
+    }
+
+    // ---- researcher data view: Specification, paging, summary, export ----
+
+    private Activity researchRow(UserAuth user, ActivityType type, LocalDate day, int minutes,
+                                 Integer pleasantness, String cost, String name, String details) {
+        Activity a = new Activity();
+        a.setUserId(user.getUserId());
+        a.setActivityType(type);
+        a.setActivityDate(day);
+        a.setDurationMins(minutes);
+        a.setPleasantness(pleasantness);
+        a.setCostEuro(cost == null ? null : new BigDecimal(cost));
+        a.setName(name);
+        a.setDetails(details);
+        a.setCreatedAt(day.atTime(12, 0));
+        return activityRepository.saveAndFlush(a);
+    }
+
+    private ActivityFilter only(Integer userId) {
+        return new ActivityFilter(userId, null, null, null, null, null, null, null, null);
+    }
+
+    private List<Integer> ids(ActivityFilter filter) {
+        return adminService.listActivities(filter, "activityDate", "asc", 0, 200).items().stream()
+                .map(AdminActivityResponse::activityId)
+                .toList();
+    }
+
+    @Test
+    void researcherViewFiltersSortsPagesAndSummarisesOnMySql() {
+        List<ActivityType> types = activityTypeRepository.findAllByOrderByNameAsc();
+        ActivityType first = types.get(0);   // in MySQL's own name order
+        ActivityType second = types.get(1);
+        UserAuth u1 = persistUser("research-1@example.com");
+        UserAuth u2 = persistUser("research-2@example.com");
+
+        Activity a1 = researchRow(u1, first, LocalDate.of(2026, 8, 1), 30, 2, "1.00", "Breakfast", "with 50% milk");
+        Activity a2 = researchRow(u1, second, LocalDate.of(2026, 8, 2), 60, -1, "3.50", "Gym", null);
+        Activity a3 = researchRow(u2, first, LocalDate.of(2026, 8, 3), 45, null, null, "Reading", "breakfast book");
+        Activity a4 = researchRow(u2, second, LocalDate.of(2026, 9, 10), 15, 3, "10.00", "Dinner", null);
+
+        // Each criterion on its own.
+        assertThat(ids(only(u1.getUserId()))).containsExactly(a1.getId(), a2.getId());
+        assertThat(ids(new ActivityFilter(null, LocalDate.of(2026, 8, 2), LocalDate.of(2026, 8, 3),
+                null, null, null, null, null, null))).containsExactly(a2.getId(), a3.getId());
+        assertThat(ids(new ActivityFilter(null, null, null, second.getId(),
+                null, null, null, null, null))).containsExactly(a2.getId(), a4.getId());
+        assertThat(ids(new ActivityFilter(null, null, null, null, 0, null,
+                null, null, null))).containsExactly(a1.getId(), a4.getId());
+        assertThat(ids(new ActivityFilter(null, null, null, null, -1, 2,
+                null, null, null))).containsExactly(a1.getId(), a2.getId());
+        assertThat(ids(new ActivityFilter(null, null, null, null, null, null,
+                new BigDecimal("2"), new BigDecimal("5"), null))).containsExactly(a2.getId());
+        // Case-insensitive, on name or details.
+        assertThat(ids(new ActivityFilter(null, null, null, null, null, null,
+                null, null, "BREAKFAST"))).containsExactly(a1.getId(), a3.getId());
+        // "_" is a literal underscore, not a LIKE wildcard: nothing matches.
+        assertThat(ids(new ActivityFilter(null, null, null, null, null, null,
+                null, null, "_"))).isEmpty();
+        assertThat(ids(new ActivityFilter(null, null, null, null, null, null,
+                null, null, "50%"))).containsExactly(a1.getId());
+
+        // Sorting through the association, with id as the tie-breaker, paged.
+        AdminActivityPageResponse page0 = adminService.listActivities(ActivityFilter.none(), "activityType", "asc", 0, 2);
+        AdminActivityPageResponse page1 = adminService.listActivities(ActivityFilter.none(), "activityType", "asc", 1, 2);
+        assertThat(page0.items()).extracting(AdminActivityResponse::activityId).containsExactly(a1.getId(), a3.getId());
+        assertThat(page1.items()).extracting(AdminActivityResponse::activityId).containsExactly(a2.getId(), a4.getId());
+        assertThat(page0.totalItems()).isEqualTo(4);
+        assertThat(page0.totalPages()).isEqualTo(2);
+
+        // The summary covers the whole filtered set, not the page.
+        AdminActivityPageResponse.Summary all = page0.summary();
+        assertThat(all.totalActivities()).isEqualTo(4);
+        assertThat(all.participants()).isEqualTo(2);
+        assertThat(all.totalMinutes()).isEqualTo(150);
+        assertThat(new BigDecimal(all.totalCostEuro())).isEqualByComparingTo("14.50");
+        assertThat(all.averagePleasantness()).isEqualTo(4.0 / 3.0, org.assertj.core.data.Offset.offset(1e-3));
+
+        AdminActivityPageResponse.Summary forU1 =
+                adminService.listActivities(only(u1.getUserId()), null, null, 0, 1).summary();
+        assertThat(forU1.totalActivities()).isEqualTo(2);
+        assertThat(forU1.participants()).isEqualTo(1);
+        assertThat(forU1.totalMinutes()).isEqualTo(90);
+        assertThat(new BigDecimal(forU1.totalCostEuro())).isEqualByComparingTo("4.50");
+        assertThat(forU1.averagePleasantness()).isEqualTo(0.5, org.assertj.core.data.Offset.offset(1e-3));
+
+        AdminActivityPageResponse.Summary none = adminService.listActivities(
+                new ActivityFilter(null, null, null, null, null, null, null, null, "_"), null, null, 0, 10).summary();
+        assertThat(none.totalActivities()).isZero();
+        assertThat(none.participants()).isZero();
+        assertThat(none.totalMinutes()).isZero();
+        assertThat(none.totalCostEuro()).isEqualTo("0.00");
+        assertThat(none.averagePleasantness()).isNull();
+
+        // Every documented sort key is a valid property path on MySQL.
+        for (String key : List.of("activityDate", "startTime", "userId", "activityType", "durationMins",
+                "pleasantness", "costEuro", "createdAt")) {
+            assertThat(adminService.listActivities(ActivityFilter.none(), key, "desc", 0, 10).totalItems())
+                    .isEqualTo(4);
+        }
+
+        // The export applies the same filter.
+        String csv = adminService.exportActivitiesCsv(only(u2.getUserId()));
+        String[] lines = csv.split("\r\n");
+        assertThat(lines).hasSize(3);
+        assertThat(lines[0]).endsWith(",recurrence,start_time,end_time");
+        assertThat(lines[1]).startsWith(a3.getId() + "," + u2.getUserId() + ",2026-08-03,");
+        assertThat(lines[2]).startsWith(a4.getId() + "," + u2.getUserId() + ",2026-09-10,");
+
+        // Participants for the filter picker: ascending id, with their counts.
+        List<ActivityRepository.UserActivitySummary> participants = activityRepository.summariseAllUsers();
+        assertThat(participants).extracting(ActivityRepository.UserActivitySummary::getUserId)
+                .containsSubsequence(u1.getUserId(), u2.getUserId())
+                .isSorted();
+        assertThat(participants).filteredOn(p -> p.getUserId().equals(u1.getUserId()))
+                .singleElement().extracting(ActivityRepository.UserActivitySummary::getTotal).isEqualTo(2L);
     }
 }

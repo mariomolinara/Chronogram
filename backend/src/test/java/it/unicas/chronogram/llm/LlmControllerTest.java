@@ -59,7 +59,7 @@ class LlmControllerTest {
     @Test
     void promptReturnsExtractedFieldsAtJsonRoot() throws Exception {
         when(llmService.extract(eq("I read for 30 minutes"), any()))
-                .thenReturn(new LlmResponse("Reading", 30, "novel", 2, 7, "E", "0", "Home"));
+                .thenReturn(new LlmResponse("Reading", 30, "novel", 2, 7, "E", "0", "Home", null, null));
         Map<String, Object> body = Map.of("prompt", "I read for 30 minutes", "model", "openai/gpt-4o-mini");
 
         mockMvc.perform(post("/api/llm/prompt").with(csrf())
@@ -70,6 +70,20 @@ class LlmControllerTest {
                 .andExpect(jsonPath("$.activityTypeId").value(7));
 
         verify(llmService).extract("I read for 30 minutes", "openai/gpt-4o-mini");
+    }
+
+    @Test
+    void promptReturnsStartAndEndTimeAsHourMinuteStrings() throws Exception {
+        when(llmService.extract(eq("I slept from 23:00 to 07:15"), any()))
+                .thenReturn(new LlmResponse("Sleep", null, null, null, 8, "R", "", null, "23:00", "07:15"));
+        Map<String, Object> body = Map.of("prompt", "I slept from 23:00 to 07:15");
+
+        mockMvc.perform(post("/api/llm/prompt").with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.startTime").value("23:00"))
+                .andExpect(jsonPath("$.endTime").value("07:15"))
+                .andExpect(jsonPath("$.activityTypeId").value(8));
     }
 
     @Test
