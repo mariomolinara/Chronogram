@@ -186,7 +186,8 @@ form opens.
 | Cost (€) | No | What it cost |
 | Location | No | At home / At work / Outside / Other |
 
-**Available categories:** Work, Study, Leisure, Exercise, Food, Hygiene, Commute.
+**Available categories:** Work, Study, Leisure, Exercise, Food, Hygiene, Commute,
+Sleep/Rest, Shopping, Household/Chores, Other.
 
 When you are done press **Save Activity**. If something is missing, pressing the
 button highlights the fields to fix and moves the cursor to the first of them.
@@ -429,8 +430,15 @@ email.
 
 ```
 activity_id, user_id, activity_date, activity_type,
-duration_mins, pleasantness, location, cost_euro, created_at
+duration_mins, pleasantness, location, cost_euro, created_at,
+activity_name, details, recurrence
 ```
+
+`activity_name` and `details` are the free text typed by the participant;
+`recurrence` is `R` (routinary) or `E` (exceptional). These three columns are
+**empty for activities logged before 3 December 2026**: until then the application
+did not store them. Being free text, they may contain personal references: treat
+the file as pseudonymised, not anonymous.
 
 ### Users CSV (`chronogram-users.csv`)
 

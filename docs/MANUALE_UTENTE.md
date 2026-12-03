@@ -196,7 +196,8 @@ modulo **«New Activity»**.
 
 **Categorie disponibili:** Work (lavoro), Study (studio), Leisure (tempo libero),
 Exercise (sport e attività fisica), Food (pasti), Hygiene (cura della persona),
-Commute (spostamenti).
+Commute (spostamenti), Sleep/Rest (sonno e riposo), Shopping (acquisti),
+Household/Chores (faccende domestiche), Other (altro).
 
 Al termine premere **«Save Activity»**. Se manca qualcosa, la pressione del
 pulsante evidenzia i campi da correggere e porta il cursore sul primo di essi.
@@ -447,8 +448,15 @@ non con l'email.
 
 ```
 activity_id, user_id, activity_date, activity_type,
-duration_mins, pleasantness, location, cost_euro, created_at
+duration_mins, pleasantness, location, cost_euro, created_at,
+activity_name, details, recurrence
 ```
+
+`activity_name` e `details` sono il testo libero scritto dal partecipante;
+`recurrence` vale `R` (routinaria) o `E` (eccezionale). Queste tre colonne sono
+**vuote per le attività registrate prima del 3 dicembre 2026**: fino ad allora
+l'applicazione non le salvava. Essendo testo libero possono contenere riferimenti
+personali: il file va trattato come pseudonimizzato, non anonimo.
 
 ### Users CSV (`chronogram-users.csv`)
 

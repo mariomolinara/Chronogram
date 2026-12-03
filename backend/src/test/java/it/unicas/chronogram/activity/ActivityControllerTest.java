@@ -2,6 +2,7 @@ package it.unicas.chronogram.activity;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import it.unicas.chronogram.activity.dto.ActivityResponse;
+import it.unicas.chronogram.activity.dto.CreateActivityRequest;
 import it.unicas.chronogram.common.GlobalExceptionHandler;
 import it.unicas.chronogram.common.exception.ApiExceptions.ResourceNotFoundException;
 import it.unicas.chronogram.common.exception.ApiExceptions.ValidationException;
@@ -10,6 +11,7 @@ import it.unicas.chronogram.repository.UserAuthRepository;
 import it.unicas.chronogram.security.AuthPrincipal;
 import it.unicas.chronogram.security.JwtService;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.WebMvcTest;
 import org.springframework.boot.test.mock.mockito.MockBean;
@@ -23,6 +25,7 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
@@ -58,7 +61,8 @@ class ActivityControllerTest {
     private ActivityResponse sampleResponse() {
         return new ActivityResponse(
                 100, LocalDate.of(2026, 7, 31), 60, 2, "Office", "12.50",
-                55, 3, null, null, "Work", "Working", true, false);
+                55, 3, null, null, "Work", "Working", true, false,
+                "Team meeting", "Weekly sync", "R");
     }
 
     private String json(Object body) throws Exception {
@@ -78,6 +82,41 @@ class ActivityControllerTest {
                 .andExpect(jsonPath("$.data.activityTypeName").value("Work"));
 
         verify(activityService).create(eq(55), any());
+    }
+
+    /**
+     * Regression for the lost-data bug: the form always sent these three keys,
+     * the request record had no component for them and Jackson dropped them
+     * without a word. This pins the JSON binding itself, not just the service.
+     */
+    @Test
+    void createBindsNameDetailsAndRecurrenceFromTheFormPayload() throws Exception {
+        when(activityService.create(eq(55), any())).thenReturn(sampleResponse());
+        Map<String, Object> body = Map.of(
+                "activityTypeId", 3, "durationMins", 60, "pleasantness", 2,
+                "name", "Team meeting", "details", "Weekly sync", "recurrence", "R");
+
+        mockMvc.perform(post("/api/activities/create").with(authentication(principal())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.name").value("Team meeting"))
+                .andExpect(jsonPath("$.data.details").value("Weekly sync"))
+                .andExpect(jsonPath("$.data.recurrence").value("R"));
+
+        ArgumentCaptor<CreateActivityRequest> captor = ArgumentCaptor.forClass(CreateActivityRequest.class);
+        verify(activityService).create(eq(55), captor.capture());
+        assertThat(captor.getValue().name()).isEqualTo("Team meeting");
+        assertThat(captor.getValue().details()).isEqualTo("Weekly sync");
+        assertThat(captor.getValue().recurrence()).isEqualTo("R");
+    }
+
+    @Test
+    void createRejectsInvalidRecurrenceWith400() throws Exception {
+        Map<String, Object> body = Map.of("activityTypeId", 3, "recurrence", "X");
+
+        mockMvc.perform(post("/api/activities/create").with(authentication(principal())).with(csrf())
+                        .contentType(MediaType.APPLICATION_JSON).content(json(body)))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

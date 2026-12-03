@@ -93,6 +93,7 @@
               <ion-icon slot="start" :icon="clipboardOutline" class="input-icon" aria-hidden="true" />
               <ion-input
                   v-model="activity.name"
+                  :maxlength="150"
                   label-placement="floating"
                   :aria-invalid="!!errorFor('name')"
               >
@@ -754,7 +755,12 @@ onMounted(async () => {
   try {
     const res = await api.post('/api/activities/types');
     const data = res.data;
-    activityTypes.value = Array.isArray(data) ? data : data.data || [];
+    const types = Array.isArray(data) ? data : data.data || [];
+    // Il backend ordina per nome; "Other" è il ripiego e va in fondo, non in
+    // mezzo alla lista dove verrebbe scelto prima di aver letto le alternative.
+    activityTypes.value = [...types].sort(
+        (a, b) => Number(a.name === 'Other') - Number(b.name === 'Other')
+    );
   } catch (err) {
     console.error('Failed to fetch activity types:', err);
     showToast('Failed to load activity types', 'danger');

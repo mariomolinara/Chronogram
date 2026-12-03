@@ -26,7 +26,10 @@ public record ActivityResponse(
         String activityTypeName,
         String activityTypeDescription,
         @JsonProperty("isInstrumental") Boolean isInstrumental,
-        @JsonProperty("isRoutinary") Boolean isRoutinary
+        @JsonProperty("isRoutinary") Boolean isRoutinary,
+        String name,
+        String details,
+        String recurrence
 ) {
 
     public static ActivityResponse from(Activity a) {
@@ -45,7 +48,10 @@ public record ActivityResponse(
                 type != null ? type.getName() : null,
                 type != null ? type.getDescription() : null,
                 type != null ? type.getInstrumental() : null,
-                type != null ? type.getRoutinary() : null
+                type != null ? type.getRoutinary() : null,
+                a.getName(),
+                a.getDetails(),
+                a.getRecurrence()
         );
     }
 }

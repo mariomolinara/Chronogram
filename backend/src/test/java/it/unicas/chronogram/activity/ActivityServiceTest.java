@@ -58,7 +58,7 @@ class ActivityServiceTest {
             return a;
         });
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 60, 2, "Office", "12.50");
+        CreateActivityRequest req = new CreateActivityRequest(3, 60, 2, "Office", "12.50", "  Team meeting ", "Weekly sync", "r");
         ActivityResponse response = activityService.create(55, req);
 
         ArgumentCaptor<Activity> captor = ArgumentCaptor.forClass(Activity.class);
@@ -69,7 +69,14 @@ class ActivityServiceTest {
         assertThat(saved.getDurationMins()).isEqualTo(60);
         assertThat(saved.getCostEuro()).isEqualByComparingTo(new BigDecimal("12.50"));
         assertThat(saved.getActivityType().getId()).isEqualTo(3);
+        // Regression: these three were collected by the form and silently dropped.
+        assertThat(saved.getName()).isEqualTo("Team meeting");
+        assertThat(saved.getDetails()).isEqualTo("Weekly sync");
+        assertThat(saved.getRecurrence()).isEqualTo("R");
 
+        assertThat(response.name()).isEqualTo("Team meeting");
+        assertThat(response.details()).isEqualTo("Weekly sync");
+        assertThat(response.recurrence()).isEqualTo("R");
         assertThat(response.activityId()).isEqualTo(100);
         assertThat(response.activityTypeName()).isEqualTo("Work");
         assertThat(response.costEuro()).isEqualTo("12.50");
@@ -79,7 +86,7 @@ class ActivityServiceTest {
     void createRejectsUnknownActivityType() {
         when(activityTypeRepository.findById(999)).thenReturn(Optional.empty());
 
-        CreateActivityRequest req = new CreateActivityRequest(999, 30, 0, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(999, 30, 0, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.create(55, req))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Invalid activity type");
@@ -90,7 +97,7 @@ class ActivityServiceTest {
     void createRejectsNegativeCost() {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "-5");
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "-5", null, null, null);
         assertThatThrownBy(() -> activityService.create(55, req))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("non-negative");
@@ -101,7 +108,7 @@ class ActivityServiceTest {
     void createRejectsNonNumericCost() {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "abc");
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "abc", null, null, null);
         assertThatThrownBy(() -> activityService.create(55, req))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Invalid cost format");
@@ -112,7 +119,7 @@ class ActivityServiceTest {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, null, null, null);
         ActivityResponse response = activityService.create(55, req);
 
         assertThat(response.costEuro()).isNull();
@@ -137,12 +144,62 @@ class ActivityServiceTest {
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // only duration is provided; the rest stay untouched
-        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null);
         activityService.update(55, req);
 
         assertThat(existing.getDurationMins()).isEqualTo(90);
         assertThat(existing.getPleasantness()).isEqualTo(0);
         assertThat(existing.getActivityType().getId()).isEqualTo(3); // unchanged
+    }
+
+    @Test
+    void createStoresBlankTextFieldsAsNull() {
+        when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
+        when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // A client that predates the fields sends nothing; an emptied form sends "".
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, "   ", "", "");
+        ActivityResponse response = activityService.create(55, req);
+
+        assertThat(response.name()).isNull();
+        assertThat(response.details()).isNull();
+        assertThat(response.recurrence()).isNull();
+    }
+
+    @Test
+    void updateChangesNameDetailsAndRecurrence() {
+        Activity existing = ownedActivity();
+        existing.setName("Old name");
+        existing.setDetails("Old notes");
+        existing.setRecurrence("R");
+        when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
+        when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        // details "" = the user cleared the notes; it must not be read as "not sent".
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, null, null, null, null,
+                "Gym", "", "e");
+        activityService.update(55, req);
+
+        assertThat(existing.getName()).isEqualTo("Gym");
+        assertThat(existing.getDetails()).isNull();
+        assertThat(existing.getRecurrence()).isEqualTo("E");
+    }
+
+    @Test
+    void updateLeavesNameDetailsAndRecurrenceAloneWhenNotSent() {
+        Activity existing = ownedActivity();
+        existing.setName("Breakfast");
+        existing.setDetails("At the bar");
+        existing.setRecurrence("R");
+        when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
+        when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null);
+        activityService.update(55, req);
+
+        assertThat(existing.getName()).isEqualTo("Breakfast");
+        assertThat(existing.getDetails()).isEqualTo("At the bar");
+        assertThat(existing.getRecurrence()).isEqualTo("R");
     }
 
     @Test
@@ -152,7 +209,7 @@ class ActivityServiceTest {
         when(activityTypeRepository.findById(9)).thenReturn(Optional.of(type(9)));
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, 9, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, 9, null, null, null, null, null, null, null);
         activityService.update(55, req);
 
         assertThat(existing.getActivityType().getId()).isEqualTo(9);
@@ -162,7 +219,7 @@ class ActivityServiceTest {
     void updateFailsWhenActivityNotOwned() {
         when(activityRepository.findByIdAndUserId(200, 77)).thenReturn(Optional.empty());
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.update(77, req))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(activityRepository, never()).save(any());
@@ -174,7 +231,7 @@ class ActivityServiceTest {
         when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
         when(activityTypeRepository.findById(999)).thenReturn(Optional.empty());
 
-        UpdateActivityRequest req = new UpdateActivityRequest(200, 999, null, null, null, null);
+        UpdateActivityRequest req = new UpdateActivityRequest(200, 999, null, null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.update(55, req))
                 .isInstanceOf(ValidationException.class);
         verify(activityRepository, never()).save(any());

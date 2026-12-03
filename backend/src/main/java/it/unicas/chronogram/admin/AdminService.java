@@ -120,12 +120,18 @@ public class AdminService {
      * Activity records, pseudonymised: the numeric {@code user_id} is the only
      * link to a person, so the file can be analysed without carrying identities.
      * Join it with the users export on {@code user_id} when that is needed.
+     * <p>
+     * {@code activity_name} and {@code details} are free text typed by the
+     * participant and may therefore contain personal references: the file is
+     * pseudonymised, not anonymous. New columns are appended after the original
+     * ones so that scripts reading the export by position keep working.
      */
     @Transactional(readOnly = true)
     public String exportActivitiesCsv() {
         CsvWriter csv = new CsvWriter(List.of(
                 "activity_id", "user_id", "activity_date", "activity_type",
-                "duration_mins", "pleasantness", "location", "cost_euro", "created_at"));
+                "duration_mins", "pleasantness", "location", "cost_euro", "created_at",
+                "activity_name", "details", "recurrence"));
 
         for (Activity activity : activityRepository.findAllByOrderByActivityDateAscIdAsc()) {
             csv.writeRow(
@@ -137,7 +143,10 @@ public class AdminService {
                     activity.getPleasantness(),
                     activity.getLocation(),
                     activity.getCostEuro(),
-                    activity.getCreatedAt());
+                    activity.getCreatedAt(),
+                    activity.getName(),
+                    activity.getDetails(),
+                    activity.getRecurrence());
         }
         return csv.toCsv();
     }

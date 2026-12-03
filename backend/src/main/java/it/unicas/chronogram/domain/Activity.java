@@ -24,6 +24,22 @@ public class Activity {
     @Column(name = "activity_id")
     private Integer id;
 
+    /** Free-text name the participant gave to the activity ("Breakfast"). */
+    @Column(length = 150)
+    private String name;
+
+    /** Optional free-text notes. */
+    @Column(length = 500)
+    private String details;
+
+    /**
+     * Per-activity recurrence chosen by the participant: {@code "R"} routinary,
+     * {@code "E"} exceptional. Distinct from {@link ActivityType#getRoutinary()},
+     * which is a property of the category, not of this occurrence.
+     */
+    @Column(length = 1)
+    private String recurrence;
+
     @Column(name = "activity_date", nullable = false)
     private LocalDate activityDate;
 

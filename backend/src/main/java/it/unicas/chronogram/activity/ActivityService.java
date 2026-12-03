@@ -17,6 +17,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeParseException;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * Business logic for activity CRUD and the activity-type catalog. Ownership is
@@ -49,6 +50,9 @@ public class ActivityService {
         activity.setPleasantness(req.pleasantness());
         activity.setLocation(req.location());
         activity.setCostEuro(parseCost(req.costEuro()));
+        activity.setName(trimToNull(req.name()));
+        activity.setDetails(trimToNull(req.details()));
+        activity.setRecurrence(normalizeRecurrence(req.recurrence()));
         activity.setCreatedAt(now);
         activity.setUpdatedAt(now);
 
@@ -76,6 +80,17 @@ public class ActivityService {
         }
         if (req.costEuro() != null) {
             activity.setCostEuro(parseCost(req.costEuro()));
+        }
+        // Same partial-update rule as the fields above: null means "not sent".
+        // An empty string is a deliberate clear (the user emptied the notes).
+        if (req.name() != null) {
+            activity.setName(trimToNull(req.name()));
+        }
+        if (req.details() != null) {
+            activity.setDetails(trimToNull(req.details()));
+        }
+        if (req.recurrence() != null) {
+            activity.setRecurrence(normalizeRecurrence(req.recurrence()));
         }
         activity.setUpdatedAt(LocalDateTime.now());
 
@@ -123,6 +138,20 @@ public class ActivityService {
         } catch (DateTimeParseException e) {
             throw new ValidationException("Invalid date format. Expected format: YYYY-MM-DD.");
         }
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
+    }
+
+    /** Stored upper-case so exports never mix "r" and "R". */
+    private static String normalizeRecurrence(String value) {
+        String trimmed = trimToNull(value);
+        return trimmed == null ? null : trimmed.toUpperCase(Locale.ROOT);
     }
 
     private BigDecimal parseCost(String value) {

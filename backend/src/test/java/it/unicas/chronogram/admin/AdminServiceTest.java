@@ -144,6 +144,9 @@ class AdminServiceTest {
         activity.setPleasantness(3);
         activity.setLocation("Rome, Italy");
         activity.setCostEuro(new BigDecimal("12.50"));
+        activity.setName("Dinner, with friends");
+        activity.setDetails("He said \"great\"");
+        activity.setRecurrence("E");
         when(activityRepository.findAllByOrderByActivityDateAscIdAsc()).thenReturn(List.of(activity));
 
         String csv = adminService.exportActivitiesCsv();
@@ -155,6 +158,11 @@ class AdminServiceTest {
         // The comma inside the location must not become a column break.
         assertThat(lines[1]).contains("\"Rome, Italy\"");
         assertThat(lines[1]).startsWith("9,42,2026-08-01,Leisure,45,3,");
+        // Regression: the participant's own name / notes / recurrence used to be
+        // missing from the export (they were never stored). Appended last, so the
+        // position of the original columns is unchanged.
+        assertThat(lines[0]).endsWith("created_at,activity_name,details,recurrence");
+        assertThat(lines[1]).endsWith(",\"Dinner, with friends\",\"He said \"\"great\"\"\",E");
     }
 
     @Test

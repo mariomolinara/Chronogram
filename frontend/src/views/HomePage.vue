@@ -54,8 +54,13 @@
                     </ion-button>
                   </div>
 
-                  <strong>{{ a.activityTypeName }}</strong> {{ a.activityTypeDescription }}
-                  <p v-if="a.details">{{ a.details }}</p>
+                  <!-- Il nome scritto dal partecipante è il titolo; la categoria
+                       lo accompagna. Le attività registrate prima che il nome
+                       venisse salvato ne sono prive: lì resta la categoria. -->
+                  <strong>{{ a.name || a.activityTypeName }}</strong>
+                  <span v-if="a.name" class="activity-type-tag">{{ a.activityTypeName }}</span>
+                  <p v-if="a.durationMins" class="activity-meta">{{ formatDuration(a.durationMins) }}</p>
+                  <p v-if="a.details" class="activity-details">{{ a.details }}</p>
                   <p v-if="a.location">Location: {{ a.location }}</p>
                   <p v-if="a.costEuro">Cost: €{{ a.costEuro }}</p>
                 </ion-card-content>
@@ -186,7 +191,10 @@ interface Activity {
   activityTypeDescription: string;
   isInstrumental: boolean;
   isRoutinary: boolean;
-  details?: string;
+  /** Assenti (null) sulle attività registrate prima della migrazione V7. */
+  name?: string | null;
+  details?: string | null;
+  recurrence?: 'R' | 'E' | null;
 }
 
 const activities = ref<Activity[]>([]);
@@ -219,6 +227,16 @@ function formatTime(isoTimestamp: string): string {
   return dayjs(isoTimestamp).format('HH:mm');
 }
 
+/** "45 min", "1 h", "1 h 30 min". */
+function formatDuration(mins: number): string {
+  const h = Math.floor(mins / 60);
+  const m = mins % 60;
+  if (h === 0) return `${m} min`;
+  return m === 0 ? `${h} h` : `${h} h ${m} min`;
+}
+
+// Un colore per categoria, tutti distinti: prima Work e Commute condividevano
+// il mauve e sulla timeline erano indistinguibili.
 const categoryColors: Record<string, string> = {
   'Work': 'var(--mauve)',
   'Study': 'var(--blue)',
@@ -226,7 +244,11 @@ const categoryColors: Record<string, string> = {
   'Exercise': 'var(--sky)',
   'Food': 'var(--peach)',
   'Hygiene': 'var(--teal)',
-  'Commute': 'var(--mauve)',
+  'Commute': 'var(--yellow)',
+  'Sleep/Rest': 'var(--lavender)',
+  'Shopping': 'var(--pink)',
+  'Household/Chores': 'var(--flamingo)',
+  'Other': 'var(--overlay1)',
   'Default': 'var(--surface2)'
 };
 
@@ -242,12 +264,17 @@ function editActivity(activity: Activity) {
     name: 'AddActivity',
     query: {
       id: activity.activityId.toString(),
-      name: activity.activityTypeName,
+      // Nome e ricorrenza sono quelli salvati con l'attività. Prima qui
+      // finivano il nome della CATEGORIA e la ricorrenza della categoria:
+      // ora che il backend li persiste, salvare la modifica li avrebbe
+      // scritti nel database come se li avesse scelti il partecipante. Sulle
+      // attività vecchie, che non li hanno, i campi restano vuoti.
+      name: activity.name || '',
       durationMins: activity.durationMins?.toString() || '',
       details: activity.details || '',
-      pleasantness: activity.pleasantness.toString(),
+      pleasantness: (activity.pleasantness ?? 0).toString(),
       activityTypeId: activity.activityTypeId.toString(),
-      recurrence: activity.isRoutinary ? 'R' : 'E',
+      recurrence: activity.recurrence || '',
       costEuro: activity.costEuro || '',
       location: activity.location || ''
     }
@@ -450,6 +477,19 @@ onMounted(() => {
   border-left: 4px solid var(--stripe-color);
   border-radius: var(--radius-lg) var(--radius-lg) 6px var(--radius-lg);
 }
+.activity-type-tag {
+  display: inline-block;
+  margin-inline-start: var(--space-2);
+  padding: 1px var(--space-2);
+  font-size: var(--font-xs);
+  color: var(--subtext0);
+  border: 1px solid var(--stripe-color);
+  border-radius: var(--radius-pill);
+  vertical-align: middle;
+}
+.activity-meta { color: var(--subtext0); font-size: var(--font-sm); }
+/* Testo libero del partecipante: va a capo anche senza spazi. */
+.activity-details { overflow-wrap: anywhere; white-space: pre-line; }
 .activity-bubble:hover {
   background: linear-gradient(
       120deg,
