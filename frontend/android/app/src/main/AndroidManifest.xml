@@ -44,27 +44,27 @@
     <!--
         Promemoria periodici (@capacitor/local-notifications).
 
-        Il manifest del plugin dichiara quattro permessi; tre li vogliamo e
-        arrivano per merge, senza bisogno di ripeterli qui:
+        Il manifest del plugin dichiara quattro permessi, tutti voluti: arrivano
+        per merge, senza bisogno di ripeterli qui.
           - POST_NOTIFICATIONS      mostrare le notifiche su Android 13+
           - RECEIVE_BOOT_COMPLETED  ri-schedulare i promemoria dopo un reboot
           - WAKE_LOCK               svegliare il device all'orario previsto
+          - SCHEDULE_EXACT_ALARM    consegnare il promemoria all'orario esatto
 
-        SCHEDULE_EXACT_ALARM invece va RIMOSSO dal merge:
-        `useLocalReminders.ts` schedula sempre con `isExactNotification: false`,
-        quindi il plugin usa gli allarmi INESATTI (`AlarmManager.set*`, non
-        `setExactAndAllowWhileIdle`) e il permesso non serve mai a runtime.
-        Lasciarlo dichiarato sarebbe però un permesso "sensibile" per Google
-        Play: richiederebbe una giustificazione in fase di review (la policy
-        sugli exact alarm ammette solo sveglie/timer/calendari) e i promemoria
-        a cadenza configurabile di Chronogram non rientrano in quei casi d'uso.
-        Meglio non chiederlo affatto: la review resta senza domande aperte.
+        SCHEDULE_EXACT_ALARM in passato era rimosso dal merge
+        (`tools:node="remove"`) e i promemoria erano sempre inesatti. Sul campo
+        non basta: con gli allarmi inesatti Android si prende una finestra di
+        consegna fino a un'ora, troppo per un diario che chiede di registrare
+        le attività a cadenza regolare.
 
-        Se in futuro servisse un promemoria all'istante esatto, va rimossa
-        questa riga, rimesso `isExactNotification: true` nel composable e
-        preparata la giustificazione per la Play Console.
+        Dichiararlo NON lo concede: da Android 14 parte negato e lo concede
+        solo l'utente dalla schermata di sistema "Sveglie e promemoria", a cui
+        lo porta il pulsante della pagina Notifiche. Finché manca,
+        `useLocalReminders.ts` ripiega sugli allarmi inesatti.
+
+        Non usare USE_EXACT_ALARM al suo posto: viene concesso senza chiedere,
+        ma la policy di Google Play lo riserva a sveglie, timer e calendari.
+        Per la pubblicazione va comunque preparata la motivazione dell'uso
+        degli allarmi esatti (vedi docs/PIANO_PLAY_STORE.md).
     -->
-    <uses-permission
-        android:name="android.permission.SCHEDULE_EXACT_ALARM"
-        tools:node="remove" />
 </manifest>

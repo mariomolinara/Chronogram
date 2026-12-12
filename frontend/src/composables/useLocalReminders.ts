@@ -227,10 +227,17 @@ export function computeReminderTimes(
  * L'import dinamico non è un'ottimizzazione: `@capacitor/local-notifications`
  * importato staticamente entrerebbe nel bundle web, dove il bridge nativo non
  * esiste e ogni chiamata fallirebbe a runtime.
+ *
+ * Il plugin torna DENTRO un oggetto, mai da solo. Un plugin Capacitor è un
+ * Proxy che risponde a qualunque nome di proprietà con un metodo nativo: se
+ * una funzione `async` lo restituisse direttamente, la promise lo prenderebbe
+ * per un thenable, chiamerebbe `LocalNotifications.then()` (che su Android
+ * non esiste) e non si risolverebbe mai. Nessun promemoria verrebbe
+ * schedulato, e senza alcun errore visibile all'utente.
  */
 async function loadPlugin() {
-  const module = await import('@capacitor/local-notifications');
-  return module.LocalNotifications;
+  const { LocalNotifications } = await import('@capacitor/local-notifications');
+  return { plugin: LocalNotifications };
 }
 
 /** Vero solo dentro l'app nativa; sul web ogni funzione qui sotto è un no-op. */
@@ -249,7 +256,7 @@ export async function ensureLocalNotificationPermission(): Promise<boolean> {
   if (!isNativeRemindersPlatform()) {
     return false;
   }
-  const plugin = await loadPlugin();
+  const { plugin } = await loadPlugin();
 
   const current = await plugin.checkPermissions();
   if (current.display === 'granted') {
@@ -266,6 +273,61 @@ export async function ensureLocalNotificationPermission(): Promise<boolean> {
 }
 
 /**
+ * Vero se Android consente a Chronogram gli allarmi ESATTI.
+ *
+ * Senza questo consenso l'`AlarmManager` tratta ogni promemoria come inesatto
+ * e lo raggruppa con gli altri risvegli del telefono: misurato su un Galaxy
+ * S24, ogni promemoria ha una finestra di consegna che arriva a un'ora dopo
+ * l'orario previsto. Da Android 14 il consenso è NEGATO di default
+ * per le app appena installate, quindi va chiesto all'utente dalla schermata
+ * di sistema "Sveglie e promemoria" (vedi `requestExactReminders`).
+ *
+ * Fuori da Android non c'è nulla da chiedere: iOS consegna sempre all'orario,
+ * e sotto Android 12 il plugin risponde già `granted`.
+ */
+export async function canUseExactReminders(): Promise<boolean> {
+  if (!isNativeRemindersPlatform()) {
+    return false;
+  }
+  if (Capacitor.getPlatform() !== 'android') {
+    return true;
+  }
+  try {
+    const { plugin } = await loadPlugin();
+    const status = await plugin.checkExactNotificationSetting();
+    return status.exact_alarm === 'granted';
+  } catch (error) {
+    // Stato illeggibile: si ripiega sugli inesatti, che funzionano sempre.
+    return false;
+  }
+}
+
+/**
+ * Porta l'utente alla schermata di sistema che autorizza gli allarmi esatti.
+ *
+ * Va chiamata SOLO da un gesto esplicito (il pulsante nella pagina Notifiche):
+ * apre un'altra schermata, e farlo all'avvio dell'app o durante un
+ * ri-scheduling automatico vorrebbe dire strappare l'utente da quello che sta
+ * facendo senza spiegargli perché. La promise si risolve quando l'utente torna
+ * nell'app, con lo stato che ha lasciato.
+ */
+export async function requestExactReminders(): Promise<boolean> {
+  if (!isNativeRemindersPlatform()) {
+    return false;
+  }
+  if (await canUseExactReminders()) {
+    return true;
+  }
+  try {
+    const { plugin } = await loadPlugin();
+    const status = await plugin.changeExactNotificationSetting();
+    return status.exact_alarm === 'granted';
+  } catch (error) {
+    return false;
+  }
+}
+
+/**
  * Crea il canale Android dei promemoria, se il sistema lo richiede.
  *
  * Da API 26 la priorità/suono di una notifica si decide sul canale, non sulla
@@ -278,7 +340,7 @@ async function ensureChannel(): Promise<void> {
     return;
   }
   try {
-    const plugin = await loadPlugin();
+    const { plugin } = await loadPlugin();
     await plugin.createChannel({
       id: CHANNEL_ID,
       name: 'Activity reminders',
@@ -302,7 +364,7 @@ export async function cancelLocalReminders(): Promise<void> {
   if (!isNativeRemindersPlatform()) {
     return;
   }
-  const plugin = await loadPlugin();
+  const { plugin } = await loadPlugin();
   const pending = await plugin.getPending();
 
   const ours = (pending.notifications ?? [])
@@ -344,17 +406,22 @@ export async function scheduleLocalReminders(
     return 0;
   }
 
-  const plugin = await loadPlugin();
+  // Esatti solo se Android li ha già autorizzati. Passare `true` senza il
+  // consenso farebbe aprire al plugin la schermata "Sveglie e promemoria" a
+  // OGNI ri-scheduling, quindi anche a ogni avvio dell'app: qui si ripiega in
+  // silenzio sugli inesatti e il consenso lo chiede la pagina Notifiche.
+  const exact = await canUseExactReminders();
+
+  const { plugin } = await loadPlugin();
   await plugin.schedule({
     notifications: times.map((at, index) => ({
       id: REMINDER_ID_BASE + index,
       title: REMINDER_TITLE,
       body: REMINDER_BODY,
       channelId: CHANNEL_ID,
-      // Gli allarmi esatti su Android 12+ aprono la schermata di sistema
-      // "Sveglie e promemoria" per farsi autorizzare: sproporzionato per un
-      // promemoria che tollera qualche minuto di ritardo.
-      isExactNotification: false,
+      isExactNotification: exact,
+      // `allowWhileIdle` fa consegnare il promemoria anche con il telefono in
+      // Doze (fermo e a schermo spento), sia da esatto sia da inesatto.
       schedule: { at, allowWhileIdle: true }
     }))
   });
@@ -381,14 +448,17 @@ export async function scheduleTestLocalReminder(delaySeconds = 5): Promise<boole
   }
 
   await ensureChannel();
-  const plugin = await loadPlugin();
+  // Stessa regola dei promemoria veri: esatta solo se già autorizzata, così la
+  // prova non apre mai da sola la schermata di sistema.
+  const exact = await canUseExactReminders();
+  const { plugin } = await loadPlugin();
   await plugin.schedule({
     notifications: [{
       id: TEST_NOTIFICATION_ID,
       title: REMINDER_TITLE,
       body: 'This is a test reminder. Notifications are working.',
       channelId: CHANNEL_ID,
-      isExactNotification: false,
+      isExactNotification: exact,
       schedule: { at: new Date(Date.now() + delaySeconds * 1000), allowWhileIdle: true }
     }]
   });

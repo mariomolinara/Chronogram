@@ -45,6 +45,29 @@
             </div>
           </div>
 
+          <!-- Invito separato dal banner qui sopra: non blocca nulla (i
+               promemoria arrivano comunque, solo in ritardo) e ha un'azione
+               sua, quindi non compete con i motivi per cui la feature è ferma. -->
+          <div v-if="showExactTimingNotice" class="notice notice--info" role="note">
+            <ion-icon :icon="alarmOutline" aria-hidden="true" />
+            <div>
+              <p class="notice-title">Reminders may arrive late</p>
+              <p class="notice-body">
+                Android can delay a reminder by up to an hour unless Chronogram is allowed
+                to set exact alarms. Tap the button, then turn on "Alarms &amp; reminders".
+              </p>
+              <ion-button
+                  size="small"
+                  fill="outline"
+                  class="notice-action"
+                  :disabled="busy"
+                  @click="onAllowExactTiming"
+              >
+                Allow exact timing
+              </ion-button>
+            </div>
+          </div>
+
           <ion-list lines="none" class="glass-card settings-group">
             <ion-item>
               <ion-icon slot="start" :icon="notificationsOutline" class="input-icon" aria-hidden="true" />
@@ -179,6 +202,7 @@ import {
   IonSpinner
 } from '@ionic/vue';
 import {
+  alarmOutline,
   alertCircleOutline,
   informationCircleOutline,
   moonOutline,
@@ -207,6 +231,7 @@ const {
   preferences,
   subscriptionCount,
   permission,
+  exactTimingAllowed,
   nativePlatform,
   webPushSupported,
   iosNotInstalled,
@@ -216,6 +241,7 @@ const {
   loadSettings,
   setPushEnabled,
   savePreferences,
+  allowExactTiming,
   sendTest
 } = usePushNotifications();
 
@@ -302,6 +328,18 @@ const blockingNotice = computed<{ tone: 'info' | 'warning'; icon: string; title:
   return null;
 });
 
+/**
+ * Mostra l'invito agli allarmi esatti solo quando serve davvero: app Android,
+ * promemoria accesi, notifiche consentite e consenso agli esatti mancante.
+ * In ogni altro caso o non c'è nulla da autorizzare o c'è un problema più
+ * grave, già spiegato dal banner bloccante.
+ */
+const showExactTimingNotice = computed(() =>
+    nativePlatform
+    && pushEnabled.value
+    && permission.value === 'granted'
+    && !exactTimingAllowed.value);
+
 /** Riepilogo in parole della configurazione corrente. */
 const scheduleSummary = computed(() => {
   const label = INTERVAL_OPTIONS.find((option) => option.minutes === intervalMinutes.value)?.label
@@ -381,6 +419,11 @@ async function onQuietEndChange(event: CustomEvent<{ value?: unknown }>): Promis
     return;
   }
   await persist(intervalMinutes.value, quietStartValue.value, next);
+}
+
+async function onAllowExactTiming(): Promise<void> {
+  const outcome = await allowExactTiming();
+  await showToast(outcome.message, outcome.ok ? 'success' : 'warning');
 }
 
 async function onSendTest(): Promise<void> {
@@ -481,6 +524,10 @@ ion-select {
   margin: var(--space-1) 0 0;
   font-size: var(--font-sm);
   color: var(--text-muted, var(--subtext0));
+}
+
+.notice-action {
+  margin: var(--space-2) 0 0;
 }
 
 .summary-note {

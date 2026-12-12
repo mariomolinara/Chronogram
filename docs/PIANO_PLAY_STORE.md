@@ -86,26 +86,33 @@ androidxWebkitVersion = '1.12.1'
 
 - **Permesso dichiarato a mano**: solo `android.permission.INTERNET`.
 - **Permessi ereditati dal merge** con `@capacitor/local-notifications`
-  (feature "notifiche periodiche"), tutti e tre necessari e tutti e tre
-  *install-time* o gestiti dal normale flusso di runtime:
+  (feature "notifiche periodiche"), tutti necessari:
   | Permesso | Perché serve | Impatto review |
   |---|---|---|
   | `POST_NOTIFICATIONS` | mostrare i promemoria su Android 13+ | runtime permission standard, nessuna giustificazione |
   | `RECEIVE_BOOT_COMPLETED` | ri-schedulare i promemoria dopo un reboot | normale |
   | `WAKE_LOCK` | svegliare il device all'orario del promemoria | normale |
-- **Permesso rimosso dal merge**: `SCHEDULE_EXACT_ALARM`. Il plugin lo dichiara
-  nel suo manifest, ma `frontend/src/composables/useLocalReminders.ts` schedula
-  sempre con `isExactNotification: false` (allarmi **inesatti**), quindi non
-  serve. È neutralizzato nel manifest dell'app con
-  `tools:node="remove"` (e `xmlns:tools` sul tag `<manifest>`).
-  **Perché conta per la pubblicazione**: `SCHEDULE_EXACT_ALARM` è un permesso
-  sensibile e la policy Play ne ammette l'uso solo per sveglie, timer e
-  calendari/promemoria basati su eventi; dichiararlo per promemoria a cadenza
-  configurabile aprirebbe una richiesta di giustificazione in review (con
-  rischio di rigetto). Non chiederlo affatto è la strada pulita.
-  → Se in futuro servissero istanti esatti: togliere il `tools:node="remove"`,
-  rimettere `isExactNotification: true` e preparare la giustificazione in
-  Play Console.
+  | `SCHEDULE_EXACT_ALARM` | consegnare il promemoria all'orario esatto | **da motivare, vedi sotto** |
+- **`SCHEDULE_EXACT_ALARM` (dal 12/12/2026)**: prima era neutralizzato nel
+  manifest dell'app con `tools:node="remove"` e i promemoria erano sempre
+  inesatti. Sul campo (Galaxy S24, Android 17) gli allarmi inesatti hanno una
+  finestra di consegna fino a un'ora, quindi ora il permesso è dichiarato.
+  Come funziona:
+  - da Android 14 il permesso parte **negato**; lo concede l'utente dalla
+    schermata di sistema "Sveglie e promemoria", raggiunta dal pulsante
+    "Allow exact timing" della pagina Notifiche;
+  - finché manca, `frontend/src/composables/useLocalReminders.ts` schedula
+    con `isExactNotification: false` (inesatti), quindi la feature funziona
+    comunque e la schermata di sistema non si apre mai da sola.
+
+  **Aperto per la pubblicazione**: è un permesso che la review può chiedere di
+  motivare. Preparare in Play Console la motivazione ("promemoria a orari
+  scelti dall'utente per la compilazione di un diario delle attività") e
+  verificare sul Policy Center il testo aggiornato della policy sugli exact
+  alarm. **Non** ripiegare su `USE_EXACT_ALARM`: non chiede nulla all'utente,
+  ma è riservato a sveglie, timer e calendari.
+  → Per tornare indietro: rimettere il `tools:node="remove"` nel manifest; il
+  composable ripiega da solo sugli inesatti.
 - `android:networkSecurityConfig="@xml/network_security_config"` presente:
   `base-config cleartextTrafficPermitted="false"` + eccezioni cleartext solo per
   host di sviluppo (`localhost`, `127.0.0.1`, `10.0.2.2`, `10.0.3.2`,

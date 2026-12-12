@@ -130,9 +130,13 @@ async function signInNative() {
       await SocialLogin.initialize({ google: { webClientId: clientId as string } });
       nativeInitialized = true;
     }
+    // Nessuna opzione `scopes`: il plugin aggiunge già da solo email, profile e
+    // openid, e rifiuta la chiamata ("You CANNOT use scopes without modifying
+    // the main activity") appena riceve scope espliciti con una MainActivity
+    // standard. All'ID token che serve al backend bastano quelli di default.
     const res = await SocialLogin.login({
       provider: 'google',
-      options: { scopes: ['email', 'profile'] },
+      options: {},
     });
     const idToken = (res.result as { idToken?: string | null } | undefined)?.idToken;
     if (idToken) {
@@ -144,6 +148,9 @@ async function signInNative() {
     // L'annullamento da parte dell'utente non è un errore da mostrare.
     const message = err instanceof Error ? err.message : String(err);
     if (!/cancel/i.test(message)) {
+      // Il messaggio all'utente resta generico, ma la causa vera deve finire
+      // in logcat/DevTools: senza questa riga l'errore del plugin va perso.
+      console.warn('Google sign-in failed:', message);
       emit('error', 'Google sign-in failed. Please try again.');
     }
   } finally {

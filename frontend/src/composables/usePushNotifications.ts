@@ -2,8 +2,10 @@ import { computed, ref } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { api, apiErrorMessage } from '@/composables/useApi';
 import {
+  canUseExactReminders,
   cancelLocalReminders,
   ensureLocalNotificationPermission,
+  requestExactReminders,
   scheduleLocalReminders,
   scheduleTestLocalReminder,
   type ReminderSchedule
@@ -348,6 +350,15 @@ export function usePushNotifications() {
   const preferences = ref<NotificationPreferences>({ ...DEFAULT_PREFERENCES });
   const subscriptionCount = ref(0);
   const permission = ref<PushPermission>('unsupported');
+  /**
+   * Vero se i promemoria di questo dispositivo partono all'orario esatto.
+   *
+   * Riguarda solo l'app Android, dove gli allarmi esatti vanno autorizzati
+   * dall'utente; altrove resta `true` perché non c'è nulla da autorizzare (sul
+   * web consegna il backend). Parte da `true` per non far lampeggiare l'invito
+   * ad autorizzarli prima di aver letto lo stato vero.
+   */
+  const exactTimingAllowed = ref(true);
 
   const nativePlatform = isNativePlatform();
   const webPushSupported = isWebPushSupported();
@@ -378,6 +389,7 @@ export function usePushNotifications() {
       } catch (error) {
         permission.value = 'unsupported';
       }
+      exactTimingAllowed.value = await canUseExactReminders();
       return;
     }
 
@@ -687,6 +699,41 @@ export function usePushNotifications() {
     }
   }
 
+  /**
+   * Chiede ad Android il consenso agli allarmi esatti e ri-schedula.
+   *
+   * Il consenso da solo non cambia i promemoria già in coda: quelli restano
+   * inesatti finché non vengono riscritti, quindi il ri-scheduling fa parte
+   * dell'azione e non è un passo facoltativo.
+   */
+  async function allowExactTiming(): Promise<PushActionOutcome> {
+    if (!nativePlatform) {
+      return { ok: false, message: 'Exact timing only applies to the Android app.' };
+    }
+    if (busy.value) {
+      return { ok: false, message: 'Please wait for the current change to finish.' };
+    }
+    busy.value = true;
+    try {
+      const granted = await requestExactReminders();
+      exactTimingAllowed.value = granted;
+      if (!granted) {
+        return {
+          ok: false,
+          message: 'Exact timing is still off. Reminders may arrive late.'
+        };
+      }
+      if (preferences.value.pushEnabled) {
+        await scheduleLocalReminders(toReminderSchedule(preferences.value));
+      }
+      return { ok: true, message: 'Reminders will now arrive on time.' };
+    } catch (error) {
+      return { ok: false, message: 'Could not change the exact timing setting.' };
+    } finally {
+      busy.value = false;
+    }
+  }
+
   /** Manda un promemoria di prova, per verificare che arrivi davvero. */
   async function sendTest(): Promise<PushActionOutcome> {
     if (busy.value) {
@@ -737,6 +784,7 @@ export function usePushNotifications() {
     preferences,
     subscriptionCount,
     permission,
+    exactTimingAllowed,
     // capacità della piattaforma (costanti per la durata della sessione)
     nativePlatform,
     webPushSupported,
@@ -750,6 +798,7 @@ export function usePushNotifications() {
     disablePush,
     setPushEnabled,
     savePreferences,
+    allowExactTiming,
     sendTest
   };
 }
