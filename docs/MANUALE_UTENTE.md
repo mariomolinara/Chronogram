@@ -480,8 +480,10 @@ le attività registrate prima della loro introduzione (3 dicembre 2026) e per
 quelle inserite da una versione dell'app precedente.
 
 **Fusi orari.** `created_at` è il momento in cui la voce è stata salvata,
-sull'orologio del **server** (ora italiana), come è sempre stato: non è l'ora
-del partecipante e non porta con sé alcun fuso. Tre colonne, aggiunte
+sull'orologio del **server**, come è sempre stato: non è l'ora del partecipante
+e non porta con sé alcun fuso. Sul server di produzione quell'orologio è in
+**UTC**, non in ora italiana (un'ora indietro rispetto all'Italia d'inverno, due
+d'estate), quindi lì `created_at` e `created_at_utc` riportano la stessa ora. Tre colonne, aggiunte
 a dicembre 2026, lo rendono utilizzabile per i partecipanti in altri paesi:
 
 - `time_zone`: il fuso orario del dispositivo del partecipante al momento della

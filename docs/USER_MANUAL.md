@@ -460,8 +460,10 @@ activities logged before they were introduced (3 December 2026) and for those
 entered from an app version that predates them.
 
 **Time zones.** `created_at` is when the entry was saved, on the **server's**
-clock (Italian time), as it has always been: it is not the participant's time,
-and it carries no time zone. Three columns, added in December 2026,
+clock, as it has always been: it is not the participant's time, and it carries
+no time zone. On the production server that clock is **UTC**, not Italian time
+(one hour behind Italy in winter, two in summer), so `created_at` and
+`created_at_utc` show the same time there. Three columns, added in December 2026,
 make it usable for participants in other countries:
 
 - `time_zone`: the time zone of the participant's device when the entry was
