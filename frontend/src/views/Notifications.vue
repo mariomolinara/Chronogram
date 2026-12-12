@@ -93,7 +93,7 @@
             <ion-item>
               <ion-icon slot="start" :icon="timeOutline" class="input-icon" aria-hidden="true" />
               <ion-select
-                  label="Remind me"
+                  label="Remind me if I log nothing for"
                   label-placement="stacked"
                   interface="popover"
                   :value="intervalMinutes"
@@ -342,13 +342,12 @@ const showExactTimingNotice = computed(() =>
 
 /** Riepilogo in parole della configurazione corrente. */
 const scheduleSummary = computed(() => {
-  const label = INTERVAL_OPTIONS.find((option) => option.minutes === intervalMinutes.value)?.label
-      ?? `Every ${intervalMinutes.value} minutes`;
-  const cadence = label.toLowerCase();
+  const gap = INTERVAL_OPTIONS.find((option) => option.minutes === intervalMinutes.value)?.label
+      ?? `${intervalMinutes.value} minutes`;
   if (quietStartValue.value === NO_QUIET || quietEndValue.value === NO_QUIET) {
-    return `Reminders ${cadence}, at any time of day.`;
+    return `A reminder after ${gap} with no new activity, at any time of day.`;
   }
-  return `Reminders ${cadence}, except between `
+  return `A reminder after ${gap} with no new activity, except between `
       + `${formatHour(quietStartValue.value)} and ${formatHour(quietEndValue.value)}.`;
 });
 

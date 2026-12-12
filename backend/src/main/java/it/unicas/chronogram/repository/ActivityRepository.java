@@ -25,6 +25,14 @@ public interface ActivityRepository extends JpaRepository<Activity, Integer>,
     Optional<Activity> findByIdAndUserId(Integer id, Integer userId);
 
     /**
+     * The activity the user LOGGED last (by moment of entry, not by when the
+     * activity took place), or empty if they never logged any. Drives the
+     * reminders: its {@code createdAt} says how long the diary has been silent,
+     * its {@code timeZone} which clock the participant is living on.
+     */
+    Optional<Activity> findFirstByUserIdOrderByCreatedAtDescIdDesc(Integer userId);
+
+    /**
      * Number of logged activities per calendar day since {@code from}, oldest
      * first - the temporal distribution shown on the admin dashboard. Days with
      * no activity are absent and are filled in by the caller.

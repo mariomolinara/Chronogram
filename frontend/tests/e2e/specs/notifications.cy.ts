@@ -252,19 +252,21 @@ describe('Notifications - promemoria periodici', () => {
     signIn('granted')
     openNotifications('granted')
 
-    cy.contains('.summary-note', 'Reminders every 2 hours, at any time of day.').should('exist')
+    cy.contains('.summary-note', 'A reminder after 2 hours with no new activity, at any time of day.').should('exist')
 
     cy.get('ion-select').eq(SELECT_INTERVAL).click()
-    cy.get('ion-popover').contains('Every hour').click()
+    cy.get('ion-popover').contains('1 hour').click()
 
-    cy.wait('@savePrefs').its('request.body').should('deep.equal', {
+    // `deep.include`: il body porta anche il fuso del dispositivo (`timeZone`),
+    // che dipende dalla macchina su cui gira il test.
+    cy.wait('@savePrefs').its('request.body').should('deep.include', {
       pushEnabled: true,
       intervalMinutes: 60,
       quietHoursStart: null,
       quietHoursEnd: null
     })
     expectToast('Reminder settings saved.')
-    cy.contains('.summary-note', 'Reminders every hour').should('exist')
+    cy.contains('.summary-note', 'A reminder after 1 hour with no new activity').should('exist')
   })
 
   it('scegliendo solo l inizio del silenzio la fine viene proposta a +8 ore', () => {

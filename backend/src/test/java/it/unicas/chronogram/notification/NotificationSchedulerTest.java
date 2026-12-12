@@ -1,7 +1,9 @@
 package it.unicas.chronogram.notification;
 
+import it.unicas.chronogram.domain.Activity;
 import it.unicas.chronogram.domain.NotificationPreference;
 import it.unicas.chronogram.domain.PushSubscription;
+import it.unicas.chronogram.repository.ActivityRepository;
 import it.unicas.chronogram.repository.NotificationPreferenceRepository;
 import it.unicas.chronogram.repository.PushSubscriptionRepository;
 import org.junit.jupiter.api.BeforeEach;
@@ -15,8 +17,11 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -41,17 +46,21 @@ class NotificationSchedulerTest {
 
     private static final int USER_ID = 42;
     private static final String TITLE = "Chronogram";
-    private static final String BODY = "Time to log your activities!";
+    private static final String BODY =
+            "No activity has been recorded for a while. Did you forget to add something?";
 
     @Mock private NotificationPreferenceRepository preferenceRepository;
     @Mock private PushSubscriptionRepository subscriptionRepository;
+    /** Unstubbed it answers "never logged anything", which counts as a gap. */
+    @Mock private ActivityRepository activityRepository;
     @Mock private PushSender pushSender;
 
     private NotificationScheduler scheduler;
 
     @BeforeEach
     void setUp() {
-        scheduler = new NotificationScheduler(preferenceRepository, subscriptionRepository, pushSender);
+        scheduler = new NotificationScheduler(
+                preferenceRepository, subscriptionRepository, activityRepository, pushSender);
     }
 
     /** A user who wants an hourly reminder inside the default 22-to-8 silence. */
@@ -104,6 +113,196 @@ class NotificationSchedulerTest {
         scheduler.runAt(at(10));
 
         verifyNoInteractions(preferenceRepository, subscriptionRepository);
+        verify(pushSender, never()).send(any(), anyString(), anyString());
+    }
+
+    // ---- gap-based: only after a stretch with no new entry ----
+
+    /**
+     * An activity whose {@code created_at} is what the server stamps (JVM zone) for an entry logged
+     * {@code minutesAgo} before {@code now}, {@code now} being on the scheduler's
+     * clock (Europe/Rome). Going through the instant keeps the tests independent
+     * of the zone of the machine running them.
+     */
+    private static Activity loggedMinutesBefore(LocalDateTime now, long minutesAgo) {
+        Instant logged = now.minusMinutes(minutesAgo).atZone(NotificationPreference.ZONE).toInstant();
+        Activity activity = new Activity();
+        activity.setUserId(USER_ID);
+        activity.setCreatedAt(LocalDateTime.ofInstant(logged, ZoneId.systemDefault()));
+        return activity;
+    }
+
+    /** The same, logged from a device in {@code zone}. */
+    private static Activity loggedMinutesBefore(LocalDateTime now, long minutesAgo, String zone) {
+        Activity activity = loggedMinutesBefore(now, minutesAgo);
+        activity.setTimeZone(zone);
+        return activity;
+    }
+
+    @Test
+    void noReminderWhileTheParticipantKeepsLogging() {
+        configured();
+        LocalDateTime now = at(15);
+        NotificationPreference preference = preference(dueSince(now), null, null);
+        when(preferenceRepository.findByPushEnabledTrue()).thenReturn(List.of(preference));
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(List.of(subscription(1)));
+        // Hourly reminders, last entry 20 minutes ago: the diary is up to date.
+        when(activityRepository.findFirstByUserIdOrderByCreatedAtDescIdDesc(USER_ID))
+                .thenReturn(Optional.of(loggedMinutesBefore(now, 20)));
+
+        scheduler.runAt(now);
+
+        verify(pushSender, never()).send(any(), anyString(), anyString());
+        // Not stamped: the user stays due, so the reminder goes out as soon as
+        // the gap reaches the interval rather than a whole interval later.
+        assertThat(preference.getLastSentAt()).isEqualTo(dueSince(now));
+        verify(preferenceRepository, never()).save(any());
+    }
+
+    @Test
+    void theReminderGoesOutOnceTheGapReachesTheInterval() {
+        configured();
+        LocalDateTime now = at(15);
+        NotificationPreference preference = preference(dueSince(now), null, null);
+        when(preferenceRepository.findByPushEnabledTrue()).thenReturn(List.of(preference));
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(List.of(subscription(1)));
+        when(pushSender.send(any(), anyString(), anyString())).thenReturn(PushSender.Result.DELIVERED);
+        // Exactly one interval (60 minutes) since the last entry.
+        when(activityRepository.findFirstByUserIdOrderByCreatedAtDescIdDesc(USER_ID))
+                .thenReturn(Optional.of(loggedMinutesBefore(now, 60)));
+
+        scheduler.runAt(now);
+
+        verify(pushSender).send(any(), anyString(), anyString());
+        assertThat(preference.getLastSentAt()).isEqualTo(now);
+    }
+
+    @Test
+    void aParticipantWhoNeverLoggedAnythingIsReminded() {
+        configured();
+        LocalDateTime now = at(15);
+        NotificationPreference preference = preference(dueSince(now), null, null);
+        when(preferenceRepository.findByPushEnabledTrue()).thenReturn(List.of(preference));
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(List.of(subscription(1)));
+        when(pushSender.send(any(), anyString(), anyString())).thenReturn(PushSender.Result.DELIVERED);
+        when(activityRepository.findFirstByUserIdOrderByCreatedAtDescIdDesc(USER_ID)).thenReturn(Optional.empty());
+
+        scheduler.runAt(now);
+
+        verify(pushSender).send(any(), anyString(), anyString());
+    }
+
+    @Test
+    void theLastEntryIsNotLookedUpUntilTheIntervalHasElapsed() {
+        configured();
+        LocalDateTime now = at(15);
+        // Reminded 10 minutes ago: not due whatever the diary says.
+        NotificationPreference preference = preference(now.minusMinutes(10), null, null);
+        when(preferenceRepository.findByPushEnabledTrue()).thenReturn(List.of(preference));
+
+        scheduler.runAt(now);
+
+        verifyNoInteractions(activityRepository);
+    }
+
+    @Test
+    void theGapRuleOnTheEntityNeedsBothTheIntervalAndTheSilence() {
+        LocalDateTime now = at(15);
+        NotificationPreference preference = preference(dueSince(now), null, null);
+
+        assertThat(preference.isDueAt(now, null)).isTrue();
+        assertThat(preference.isDueAt(now, now.minusMinutes(60))).isTrue();
+        assertThat(preference.isDueAt(now, now.minusMinutes(59))).isFalse();
+        // An old entry does not make a freshly reminded user due again.
+        preference.setLastSentAt(now.minusMinutes(5));
+        assertThat(preference.isDueAt(now, now.minusHours(8))).isFalse();
+    }
+
+    // ---- the silent window is read on the participant's clock ----
+
+    /**
+     * The case reported from the field: a participant in India with the default
+     * 22-to-8 window. At 20:30 in Rome it is 01:00 at night for them.
+     */
+    @Test
+    void aParticipantAbroadIsNotWokenDuringTheirOwnNight() {
+        configured();
+        LocalDateTime now = at(20); // 20:30 Rome, outside the window on the server's clock
+        NotificationPreference preference = preference(dueSince(now), 22, 8);
+        when(preferenceRepository.findByPushEnabledTrue()).thenReturn(List.of(preference));
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(List.of(subscription(1)));
+        when(activityRepository.findFirstByUserIdOrderByCreatedAtDescIdDesc(USER_ID))
+                .thenReturn(Optional.of(loggedMinutesBefore(now, 300, "Asia/Kolkata")));
+
+        scheduler.runAt(now);
+
+        verify(pushSender, never()).send(any(), anyString(), anyString());
+        assertThat(preference.getLastSentAt()).isEqualTo(dueSince(now));
+    }
+
+    /** And the other half: 04:30 in Rome is 09:00 in the morning in India. */
+    @Test
+    void aParticipantAbroadIsRemindedDuringTheirDayEvenIfItIsNightOnTheServer() {
+        configured();
+        LocalDateTime now = at(4); // inside the window on the server's clock
+        NotificationPreference preference = preference(dueSince(now), 22, 8);
+        when(preferenceRepository.findByPushEnabledTrue()).thenReturn(List.of(preference));
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(List.of(subscription(1)));
+        when(pushSender.send(any(), anyString(), anyString())).thenReturn(PushSender.Result.DELIVERED);
+        when(activityRepository.findFirstByUserIdOrderByCreatedAtDescIdDesc(USER_ID))
+                .thenReturn(Optional.of(loggedMinutesBefore(now, 300, "Asia/Kolkata")));
+
+        scheduler.runAt(now);
+
+        verify(pushSender).send(any(), anyString(), anyString());
+    }
+
+    @Test
+    void withNoZonedActivityTheZoneSavedWithTheSettingsIsUsed() {
+        configured();
+        LocalDateTime now = at(20);
+        NotificationPreference preference = preference(dueSince(now), 22, 8);
+        preference.setTimeZone("Asia/Kolkata");
+        when(preferenceRepository.findByPushEnabledTrue()).thenReturn(List.of(preference));
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(List.of(subscription(1)));
+        // Never logged anything: only the settings know where the participant is.
+        when(activityRepository.findFirstByUserIdOrderByCreatedAtDescIdDesc(USER_ID)).thenReturn(Optional.empty());
+
+        scheduler.runAt(now);
+
+        verify(pushSender, never()).send(any(), anyString(), anyString());
+    }
+
+    @Test
+    void theLatestActivityWinsOverTheSettingsBecauseItFollowsAParticipantWhoTravels() {
+        configured();
+        LocalDateTime now = at(20);
+        NotificationPreference preference = preference(dueSince(now), 22, 8);
+        preference.setTimeZone("Asia/Kolkata"); // where the settings were saved
+        when(preferenceRepository.findByPushEnabledTrue()).thenReturn(List.of(preference));
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(List.of(subscription(1)));
+        when(pushSender.send(any(), anyString(), anyString())).thenReturn(PushSender.Result.DELIVERED);
+        // ...but the last entry was logged back in Italy, where it is 20:30.
+        when(activityRepository.findFirstByUserIdOrderByCreatedAtDescIdDesc(USER_ID))
+                .thenReturn(Optional.of(loggedMinutesBefore(now, 300, "Europe/Rome")));
+
+        scheduler.runAt(now);
+
+        verify(pushSender).send(any(), anyString(), anyString());
+    }
+
+    @Test
+    void withNoZoneAtAllTheWindowIsReadOnTheServersClockAsBefore() {
+        configured();
+        LocalDateTime now = at(23);
+        NotificationPreference preference = preference(dueSince(now), 22, 8);
+        when(preferenceRepository.findByPushEnabledTrue()).thenReturn(List.of(preference));
+        when(subscriptionRepository.findByUserId(USER_ID)).thenReturn(List.of(subscription(1)));
+        when(activityRepository.findFirstByUserIdOrderByCreatedAtDescIdDesc(USER_ID))
+                .thenReturn(Optional.of(loggedMinutesBefore(now, 300)));
+
+        scheduler.runAt(now);
+
         verify(pushSender, never()).send(any(), anyString(), anyString());
     }
 

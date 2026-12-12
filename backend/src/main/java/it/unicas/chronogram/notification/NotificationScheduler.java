@@ -1,7 +1,10 @@
 package it.unicas.chronogram.notification;
 
+import it.unicas.chronogram.common.TimeZones;
+import it.unicas.chronogram.domain.Activity;
 import it.unicas.chronogram.domain.NotificationPreference;
 import it.unicas.chronogram.domain.PushSubscription;
+import it.unicas.chronogram.repository.ActivityRepository;
 import it.unicas.chronogram.repository.NotificationPreferenceRepository;
 import it.unicas.chronogram.repository.PushSubscriptionRepository;
 import org.slf4j.Logger;
@@ -40,17 +43,21 @@ public class NotificationScheduler {
     private static final ZoneId ZONE = NotificationPreference.ZONE;
 
     private static final String REMINDER_TITLE = "Chronogram";
-    private static final String REMINDER_BODY = "Time to log your activities!";
+    private static final String REMINDER_BODY =
+            "No activity has been recorded for a while. Did you forget to add something?";
 
     private final NotificationPreferenceRepository preferenceRepository;
     private final PushSubscriptionRepository subscriptionRepository;
+    private final ActivityRepository activityRepository;
     private final PushSender pushSender;
 
     public NotificationScheduler(NotificationPreferenceRepository preferenceRepository,
                                  PushSubscriptionRepository subscriptionRepository,
+                                 ActivityRepository activityRepository,
                                  PushSender pushSender) {
         this.preferenceRepository = preferenceRepository;
         this.subscriptionRepository = subscriptionRepository;
+        this.activityRepository = activityRepository;
         this.pushSender = pushSender;
     }
 
@@ -107,6 +114,41 @@ public class NotificationScheduler {
     }
 
     /**
+     * When the given activity was logged, on the same clock as "now"
+     * ({@link #ZONE}), or {@code null} if there is none. {@code created_at} is
+     * stamped in the JVM's own zone, which is not necessarily {@link #ZONE}:
+     * comparing the two without converting would move the gap by the offset
+     * between them.
+     */
+    private static LocalDateTime loggedAt(Activity lastLogged) {
+        if (lastLogged == null || lastLogged.getCreatedAt() == null) {
+            return null;
+        }
+        return LocalDateTime.ofInstant(TimeZones.toInstant(lastLogged.getCreatedAt()), ZONE);
+    }
+
+    /**
+     * {@code now} (expressed in {@link #ZONE}) as the wall-clock time where the
+     * participant is. The zone comes from their latest logged activity when it
+     * carries one - it is refreshed at every entry, so it follows a participant
+     * who travels - otherwise from the device that last saved the reminder
+     * settings, otherwise it is {@link #ZONE} itself, which is the behaviour
+     * every user had before the zones were recorded.
+     */
+    private static LocalDateTime onTheUsersClock(LocalDateTime now,
+                                                 Activity lastLogged,
+                                                 NotificationPreference preference) {
+        String zone = lastLogged != null ? TimeZones.normalizeZoneId(lastLogged.getTimeZone()) : null;
+        if (zone == null) {
+            zone = TimeZones.normalizeZoneId(preference.getTimeZone());
+        }
+        if (zone == null) {
+            return now;
+        }
+        return now.atZone(ZONE).withZoneSameInstant(ZoneId.of(zone)).toLocalDateTime();
+    }
+
+    /**
      * Handles one user. Returns whether a reminder was actually attempted.
      */
     private boolean remind(NotificationPreference preference, LocalDateTime now) {
@@ -114,7 +156,23 @@ public class NotificationScheduler {
             return false;
         }
 
-        if (preference.isQuietAt(now)) {
+        // Gap-based: nothing is owed while the participant is keeping the diary
+        // up to date. Checked after the cheap test above so the extra query only
+        // runs for users whose interval has elapsed, and skipped WITHOUT touching
+        // lastSentAt: the user stays due, and the reminder goes out on the first
+        // pass after the gap since their last entry reaches the interval.
+        Activity lastLogged = activityRepository
+                .findFirstByUserIdOrderByCreatedAtDescIdDesc(preference.getUserId())
+                .orElse(null);
+        if (!preference.isDueAt(now, loggedAt(lastLogged))) {
+            log.debug("user_id={} is due but logged an activity recently; postponed",
+                    preference.getUserId());
+            return false;
+        }
+
+        // The silent window is the participant's own night: read it on their
+        // clock, which for someone abroad is hours away from the server's.
+        if (preference.isQuietAt(onTheUsersClock(now, lastLogged, preference))) {
             // Skipped WITHOUT touching lastSentAt, which means the user stays due
             // and gets their reminder the moment the window closes. That is the
             // intended behaviour rather than an accident: the point of the window

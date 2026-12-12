@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue';
 import { Capacitor } from '@capacitor/core';
 import { api, apiErrorMessage } from '@/composables/useApi';
+import { deviceTimeZone } from '@/composables/useActivityTime';
 import {
   canUseExactReminders,
   cancelLocalReminders,
@@ -12,7 +13,8 @@ import {
 } from '@/composables/useLocalReminders';
 
 /**
- * Notifiche periodiche configurabili ("Time to log your activities").
+ * Promemoria configurabili, inviati dopo un periodo senza nuove registrazioni
+ * ("No activity has been recorded for a while...").
  *
  * Due canali di consegna, una sola configurazione:
  *  - WEB: Web Push. Il browser registra `public/sw.js`, si sottoscrive con la
@@ -94,22 +96,31 @@ export const NOTIFICATION_API = {
 /* ───────────────────────────── valori ammessi ────────────────────────────── */
 
 /**
- * Cadenze proposte, in minuti. Sono un insieme chiuso e non un campo libero:
- * il backend le usa per decidere quando mandare, e una cadenza arbitraria
- * (3 minuti) sarebbe indistinguibile da uno spam.
+ * Soglie proposte, in minuti: dopo quanto tempo SENZA nuove registrazioni
+ * arriva il promemoria (e ogni quanto si ripete finché non si registra nulla).
+ *
+ * Il promemoria è "a buco", non a cadenza fissa: chi tiene il diario aggiornato
+ * non viene mai interrotto. Le etichette sono quindi durate ("3 hours") e non
+ * cadenze ("Every 3 hours"). Insieme chiuso e non campo libero: il backend lo
+ * usa per decidere quando mandare, e una soglia arbitraria (3 minuti) sarebbe
+ * indistinguibile da uno spam.
  */
 export const INTERVAL_OPTIONS: ReadonlyArray<{ minutes: number; label: string }> = [
-  { minutes: 15, label: 'Every 15 minutes' },
-  { minutes: 30, label: 'Every 30 minutes' },
-  { minutes: 60, label: 'Every hour' },
-  { minutes: 120, label: 'Every 2 hours' },
-  { minutes: 240, label: 'Every 4 hours' },
-  { minutes: 480, label: 'Every 8 hours' },
-  { minutes: 1440, label: 'Once a day' }
+  { minutes: 15, label: '15 minutes' },
+  { minutes: 30, label: '30 minutes' },
+  { minutes: 60, label: '1 hour' },
+  { minutes: 120, label: '2 hours' },
+  { minutes: 180, label: '3 hours' },
+  { minutes: 240, label: '4 hours' },
+  { minutes: 480, label: '8 hours' },
+  { minutes: 1440, label: '24 hours' }
 ];
 
-/** Cadenza di partenza quando il backend non ne ha ancora una. */
-export const DEFAULT_INTERVAL_MINUTES = 120;
+/**
+ * Soglia di partenza quando il backend non ne ha ancora una: tre ore, quella
+ * chiesta dai ricercatori dello studio. Uguale al default del backend.
+ */
+export const DEFAULT_INTERVAL_MINUTES = 180;
 
 /** Durata predefinita del silenzio quando l'utente indica solo l'inizio. */
 const DEFAULT_QUIET_LENGTH_HOURS = 8;
@@ -450,9 +461,15 @@ export function usePushNotifications() {
 
   /** Invia le preferenze e riparte dalla risposta del server. */
   async function postPreferences(next: NotificationPreferences): Promise<NotificationPreferences> {
+    // Il fuso del dispositivo viaggia con ogni salvataggio: il backend valuta
+    // la fascia di silenzio sull'orologio dell'utente, e senza saperlo userebbe
+    // l'ora italiana anche per chi si trova in un altro paese. Non fa parte
+    // delle preferenze (non si sceglie e non torna indietro): è solo "dove si
+    // trova chi le ha salvate".
+    const zone = deviceTimeZone();
     const { data } = await api.post<ApiEnvelope<NotificationPreferences>>(
         NOTIFICATION_API.preferences,
-        next
+        zone ? { ...next, timeZone: zone } : next
     );
     const returned = unwrapPayload<NotificationPreferences>(data, 'pushEnabled');
     // Se la risposta non riporta le preferenze si tiene quanto inviato: la UI

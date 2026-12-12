@@ -30,7 +30,14 @@ public record NotificationPreferencesRequest(
         /** Hour the silent window closes, or {@code null} for no silent window. */
         @Min(value = 0, message = "quietHoursEnd must be an hour between 0 and 23")
         @Max(value = 23, message = "quietHoursEnd must be an hour between 0 and 23")
-        Integer quietHoursEnd
+        Integer quietHoursEnd,
+
+        /**
+         * IANA zone of the device ({@code "Asia/Kolkata"}), so the silent window
+         * is read on the user's clock. Optional: older clients do not send it,
+         * and an unknown value is ignored rather than rejected.
+         */
+        String timeZone
 ) {
 
     /**

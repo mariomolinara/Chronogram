@@ -74,6 +74,17 @@ public class Activity {
     @JoinColumn(name = "activity_type_id", nullable = false)
     private ActivityType activityType;
 
+    /**
+     * IANA zone of the participant's device when the activity was logged
+     * ({@code "Asia/Kolkata"}). Null for rows created before V10 and for
+     * clients that do not send it; never back-filled. It is the clock
+     * {@link #startTime} / {@link #endTime} were read on, and what turns the
+     * server-stamped {@link #createdAt} into the participant's local time.
+     */
+    @Column(name = "time_zone", length = 64)
+    private String timeZone;
+
+    /** Stamped by the server, in the server's zone (see {@code TimeZones}). */
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 

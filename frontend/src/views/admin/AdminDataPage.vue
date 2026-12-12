@@ -321,7 +321,13 @@
                     </td>
                     <td class="nowrap">{{ locationLabel(item.location) }}</td>
                     <td class="nowrap num">{{ formatCost(item.costEuro) }}</td>
-                    <td class="nowrap muted">{{ formatDateTime(item.createdAt) }}</td>
+                    <!-- Ora del partecipante quando il suo fuso è noto, altrimenti
+                         ora del server: la seconda riga dice sempre quale delle
+                         due si sta leggendo, perché a occhio sono indistinguibili. -->
+                    <td class="nowrap muted" :title="loggedAtTitle(item)">
+                      {{ formatDateTime(item.createdAtLocal ?? item.createdAt) }}
+                      <span v-if="item.createdAt" class="zone-hint">{{ loggedAtZone(item) }}</span>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -392,6 +398,7 @@ import { downloadBlob } from '@/composables/downloadBlob';
 import {
   PAGE_SIZE_OPTIONS,
   useAdminActivities,
+  type AdminActivity,
   type FilterParticipant,
   type SortField
 } from '@/composables/useAdminActivities';
@@ -479,6 +486,19 @@ function formatDateTime(value: string | null): string {
   if (!value) return '—';
   const time = value.slice(11, 16);
   return time ? `${formatDay(value)}, ${time}` : formatDay(value);
+}
+
+/** Su quale orologio è espressa l'ora di registrazione mostrata in tabella. */
+function loggedAtZone(item: AdminActivity): string {
+  return item.createdAtLocal && item.timeZone ? item.timeZone : 'server time';
+}
+
+/** Dettaglio al passaggio del mouse: l'altra lettura della stessa ora. */
+function loggedAtTitle(item: AdminActivity): string {
+  if (!item.createdAt) return '';
+  return item.createdAtLocal && item.timeZone
+      ? `Participant's local time (${item.timeZone}). Server time: ${formatDateTime(item.createdAt)}.`
+      : 'Server time: the participant\'s time zone was not recorded for this entry.';
 }
 
 /** I minuti totali diventano ore: "1234 h 5 min" si legge meglio di "74045 min". */
@@ -776,6 +796,13 @@ onMounted(() => {
 
 .muted {
   color: var(--subtext0);
+}
+
+/* Seconda riga della cella "Logged at": su quale orologio è l'ora mostrata. */
+.zone-hint {
+  display: block;
+  font-size: var(--font-xs, 0.75rem);
+  color: var(--overlay1);
 }
 
 .cell-name {

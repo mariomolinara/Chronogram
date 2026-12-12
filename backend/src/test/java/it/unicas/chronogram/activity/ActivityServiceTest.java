@@ -5,6 +5,7 @@ import it.unicas.chronogram.activity.dto.ActivityTypeResponse;
 import it.unicas.chronogram.activity.dto.CreateActivityRequest;
 import it.unicas.chronogram.activity.dto.RecentActivityResponse;
 import it.unicas.chronogram.activity.dto.UpdateActivityRequest;
+import it.unicas.chronogram.common.TimeZones;
 import it.unicas.chronogram.common.exception.ApiExceptions.ResourceNotFoundException;
 import it.unicas.chronogram.common.exception.ApiExceptions.ValidationException;
 import it.unicas.chronogram.domain.Activity;
@@ -21,6 +22,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -60,7 +62,7 @@ class ActivityServiceTest {
             return a;
         });
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 60, 2, "Office", "12.50", "  Team meeting ", "Weekly sync", "r", null, null);
+        CreateActivityRequest req = new CreateActivityRequest(3, 60, 2, "Office", "12.50", "  Team meeting ", "Weekly sync", "r", null, null, null);
         ActivityResponse response = activityService.create(55, req);
 
         ArgumentCaptor<Activity> captor = ArgumentCaptor.forClass(Activity.class);
@@ -88,7 +90,7 @@ class ActivityServiceTest {
     void createRejectsUnknownActivityType() {
         when(activityTypeRepository.findById(999)).thenReturn(Optional.empty());
 
-        CreateActivityRequest req = new CreateActivityRequest(999, 30, 0, null, null, null, null, null, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(999, 30, 0, null, null, null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.create(55, req))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Invalid activity type");
@@ -99,7 +101,7 @@ class ActivityServiceTest {
     void createRejectsNegativeCost() {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "-5", null, null, null, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "-5", null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.create(55, req))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("non-negative");
@@ -110,7 +112,7 @@ class ActivityServiceTest {
     void createRejectsNonNumericCost() {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "abc", null, null, null, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, "abc", null, null, null, null, null, null);
         assertThatThrownBy(() -> activityService.create(55, req))
                 .isInstanceOf(ValidationException.class)
                 .hasMessageContaining("Invalid cost format");
@@ -121,7 +123,7 @@ class ActivityServiceTest {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, null, null, null, null, null);
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, null, null, null, null, null, null);
         ActivityResponse response = activityService.create(55, req);
 
         assertThat(response.costEuro()).isNull();
@@ -154,13 +156,76 @@ class ActivityServiceTest {
         assertThat(existing.getActivityType().getId()).isEqualTo(3); // unchanged
     }
 
+    // ---- device time zone ----
+
+    @Test
+    void createStoresTheDeviceTimeZoneAndReturnsTheAbsoluteCreationInstant() {
+        when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
+        when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, "Lunch", null, "R",
+                null, null, "  Asia/Kolkata ");
+        ActivityResponse response = activityService.create(55, req);
+
+        ArgumentCaptor<Activity> captor = ArgumentCaptor.forClass(Activity.class);
+        verify(activityRepository).save(captor.capture());
+        assertThat(captor.getValue().getTimeZone()).isEqualTo("Asia/Kolkata");
+        assertThat(response.timeZone()).isEqualTo("Asia/Kolkata");
+        // The same moment as createdAt, but unambiguous for a client in any zone.
+        assertThat(response.createdAtUtc())
+                .isEqualTo(TimeZones.toInstant(captor.getValue().getCreatedAt()).toString())
+                .endsWith("Z");
+    }
+
+    @Test
+    void aDurationOnlyActivityIsDatedOnTheParticipantsDayNotTheServers() {
+        when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
+        when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
+        // UTC+14: for most of the day its date is ahead of any server's.
+        ZoneId farEast = ZoneId.of("Pacific/Kiritimati");
+
+        LocalDate before = LocalDate.now(farEast);
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, "Lunch", null, "R",
+                null, null, "Pacific/Kiritimati");
+        ActivityResponse response = activityService.create(55, req);
+        LocalDate after = LocalDate.now(farEast);
+
+        // Either side of the call, in case midnight falls in between.
+        assertThat(response.activityDate()).isIn(before, after);
+    }
+
+    @Test
+    void createDropsAnUnknownTimeZoneInsteadOfRejectingTheActivity() {
+        when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
+        when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        for (String odd : new String[] {"Mars/Olympus", "+05:30", "", "   ", null}) {
+            CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, "Lunch", null, "R",
+                    null, null, odd);
+
+            assertThat(activityService.create(55, req).timeZone()).as("zone '%s'", odd).isNull();
+        }
+    }
+
+    @Test
+    void updateNeverChangesTheTimeZoneRecordedAtCreation() {
+        Activity existing = ownedActivity();
+        existing.setTimeZone("Asia/Kolkata");
+        when(activityRepository.findByIdAndUserId(200, 55)).thenReturn(Optional.of(existing));
+        when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        UpdateActivityRequest req = new UpdateActivityRequest(200, null, 90, null, null, null, null, null, null, null, null, null);
+
+        assertThat(activityService.update(55, req).timeZone()).isEqualTo("Asia/Kolkata");
+    }
+
     @Test
     void createStoresBlankTextFieldsAsNull() {
         when(activityTypeRepository.findById(3)).thenReturn(Optional.of(type(3)));
         when(activityRepository.save(any(Activity.class))).thenAnswer(inv -> inv.getArgument(0));
 
         // A client that predates the fields sends nothing; an emptied form sends "".
-        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, "   ", "", "", null, null);
+        CreateActivityRequest req = new CreateActivityRequest(3, 30, 0, null, null, "   ", "", "", null, null, null);
         ActivityResponse response = activityService.create(55, req);
 
         assertThat(response.name()).isNull();
@@ -335,7 +400,7 @@ class ActivityServiceTest {
     // ---- start / end time ----
 
     private CreateActivityRequest createWithTimes(Integer durationMins, LocalDateTime start, LocalDateTime end) {
-        return new CreateActivityRequest(3, durationMins, 1, null, null, "Sleep", null, "R", start, end);
+        return new CreateActivityRequest(3, durationMins, 1, null, null, "Sleep", null, "R", start, end, null);
     }
 
     private void stubCreate() {

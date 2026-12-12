@@ -5,6 +5,7 @@ import it.unicas.chronogram.admin.dto.AdminActivityPageResponse;
 import it.unicas.chronogram.admin.dto.AdminActivityResponse;
 import it.unicas.chronogram.admin.dto.AdminStatsResponse;
 import it.unicas.chronogram.admin.dto.UpdateAdminCredentialsRequest;
+import it.unicas.chronogram.common.TimeZones;
 import it.unicas.chronogram.common.exception.ApiExceptions.ResourceNotFoundException;
 import it.unicas.chronogram.common.exception.ApiExceptions.ValidationException;
 import it.unicas.chronogram.config.ChronogramProperties;
@@ -163,8 +164,16 @@ public class AdminService {
      * participant and may therefore contain personal references: the file is
      * pseudonymised, not anonymous. New columns are appended after the original
      * ones so that scripts reading the export by position keep working
-     * ({@code start_time} / {@code end_time} last, empty for activities logged
-     * with a duration only).
+     * ({@code start_time} / {@code end_time}, empty for activities logged with
+     * a duration only; then the time-zone columns).
+     * <p>
+     * {@code created_at} is the server's wall-clock time, as it always was.
+     * {@code time_zone} is the participant's device zone when the entry was
+     * logged, {@code created_at_utc} the same moment as an absolute instant and
+     * {@code created_at_local} the same moment on the participant's clock. The
+     * last is empty, like {@code time_zone}, for entries logged before the zone
+     * was recorded: it is never estimated. {@code start_time} / {@code end_time}
+     * are already on the participant's clock and need no conversion.
      * <p>
      * {@code filter} restricts the rows exactly as in {@link #listActivities};
      * {@link ActivityFilter#none()} exports everything.
@@ -175,7 +184,8 @@ public class AdminService {
         CsvWriter csv = new CsvWriter(List.of(
                 "activity_id", "user_id", "activity_date", "activity_type",
                 "duration_mins", "pleasantness", "location", "cost_euro", "created_at",
-                "activity_name", "details", "recurrence", "start_time", "end_time"));
+                "activity_name", "details", "recurrence", "start_time", "end_time",
+                "time_zone", "created_at_utc", "created_at_local"));
 
         // Same order as before filters existed, so an unfiltered export is unchanged.
         Sort order = Sort.by(Sort.Order.asc("activityDate"), Sort.Order.asc("id"));
@@ -194,7 +204,10 @@ public class AdminService {
                     activity.getDetails(),
                     activity.getRecurrence(),
                     activity.getStartTime(),
-                    activity.getEndTime());
+                    activity.getEndTime(),
+                    activity.getTimeZone(),
+                    TimeZones.toInstant(activity.getCreatedAt()),
+                    TimeZones.inZone(activity.getCreatedAt(), activity.getTimeZone()));
         }
         return csv.toCsv();
     }

@@ -38,6 +38,9 @@ function row(overrides: Partial<AdminActivity> = {}): AdminActivity {
     location: 'work',
     costEuro: null,
     createdAt: '2026-12-03T11:02:00',
+    timeZone: 'Europe/Rome',
+    createdAtUtc: '2026-12-03T10:02:00Z',
+    createdAtLocal: '2026-12-03T11:02:00',
     ...overrides
   }
 }

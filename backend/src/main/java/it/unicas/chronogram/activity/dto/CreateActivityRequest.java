@@ -20,6 +20,10 @@ import java.time.LocalDateTime;
  * times ({@code "2026-12-03T10:00:00"}, seconds optional), sent both or neither.
  * When present they decide {@code durationMins} and the activity date; when
  * absent the legacy behaviour applies (duration as sent, date = today).
+ * <p>
+ * {@code timeZone} is the IANA zone of the device ({@code "Asia/Kolkata"}),
+ * optional: older clients do not send it. An unknown value is dropped, not
+ * rejected (see {@code TimeZones#normalizeZoneId}).
  */
 public record CreateActivityRequest(
         @NotNull(message = "Activity type ID is required") Integer activityTypeId,
@@ -33,6 +37,7 @@ public record CreateActivityRequest(
         @Pattern(regexp = "^$|^[RrEe]$", message = "Recurrence must be R (routinary) or E (exceptional)")
         String recurrence,
         LocalDateTime startTime,
-        LocalDateTime endTime
+        LocalDateTime endTime,
+        String timeZone
 ) {
 }

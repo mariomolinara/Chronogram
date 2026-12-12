@@ -85,7 +85,33 @@ class NotificationServiceTest {
                                                           int interval,
                                                           Integer quietStart,
                                                           Integer quietEnd) {
-        return new NotificationPreferencesRequest(enabled, interval, quietStart, quietEnd);
+        return new NotificationPreferencesRequest(enabled, interval, quietStart, quietEnd, null);
+    }
+
+    // ---- device time zone ----
+
+    @Test
+    void savingThePreferencesRecordsTheDeviceTimeZone() {
+        when(preferenceRepository.findById(USER_ID)).thenReturn(Optional.empty());
+
+        notificationService.savePreferences(USER_ID,
+                new NotificationPreferencesRequest(true, 180, 22, 8, " Asia/Kolkata "));
+
+        assertThat(captureSaved().getTimeZone()).isEqualTo("Asia/Kolkata");
+    }
+
+    @Test
+    void aClientThatSendsNoValidZoneDoesNotEraseTheOneOnFile() {
+        NotificationPreference existing = new NotificationPreference();
+        existing.setUserId(USER_ID);
+        existing.setTimeZone("Asia/Kolkata");
+        when(preferenceRepository.findById(USER_ID)).thenReturn(Optional.of(existing));
+
+        notificationService.savePreferences(USER_ID, request(true, 180, 22, 8));
+        notificationService.savePreferences(USER_ID,
+                new NotificationPreferencesRequest(true, 180, 22, 8, "Mars/Olympus"));
+
+        assertThat(existing.getTimeZone()).isEqualTo("Asia/Kolkata");
     }
 
     private NotificationPreference captureSaved() {
@@ -115,7 +141,7 @@ class NotificationServiceTest {
         assertThat(settings.subscriptionCount()).isZero();
         assertThat(settings.preferences()).isEqualTo(NotificationPreferencesResponse.defaults());
         assertThat(settings.preferences().pushEnabled()).isFalse();
-        assertThat(settings.preferences().intervalMinutes()).isEqualTo(60);
+        assertThat(settings.preferences().intervalMinutes()).isEqualTo(180);
         assertThat(settings.preferences().quietHoursStart()).isEqualTo(22);
         assertThat(settings.preferences().quietHoursEnd()).isEqualTo(8);
 

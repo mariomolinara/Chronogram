@@ -77,7 +77,7 @@
               </div>
               <div v-else class="time-label time-label--logged">
                 <span class="logged-caption" aria-hidden="true">logged</span>
-                <span class="sr-only">Logged at </span>{{ formatTime(a.createdAt) }}
+                <span class="sr-only">Logged at </span>{{ loggedTime(a) }}
               </div>
               <div
                   class="timeline-dot"
@@ -215,7 +215,7 @@ import dayjs from 'dayjs';
 import { api, apiErrorMessage } from '@/composables/useApi';
 import { useToast } from '@/composables/useToast';
 import {
-  endsOnLaterDay, formatDuration, formatTimeRange, timeOf, todayIso
+  endsOnLaterDay, formatDuration, formatTimeRange, localTimeOfInstant, timeOf, todayIso
 } from '@/composables/useActivityTime';
 
 import { watch } from 'vue';
@@ -258,7 +258,10 @@ interface Activity {
   costEuro: string;
   userId: number;
   activityTypeId: number;
+  /** Ora del SERVER senza fuso: da non mostrare così com'è (vedi `loggedTime`). */
   createdAt: string;
+  /** Lo stesso momento come istante assoluto (`...Z`); assente sui backend precedenti. */
+  createdAtUtc?: string | null;
   updatedAt: string;
   activityTypeName: string;
   activityTypeDescription: string;
@@ -303,8 +306,16 @@ const navigateTab = (event: { detail: { value: string } }) => {
   else if (tab === 'settings') router.push({ name: 'Settings' });
 };
 
-function formatTime(isoTimestamp: string): string {
-  return dayjs(isoTimestamp).format('HH:mm');
+/**
+ * Ora di registrazione sull'orologio del partecipante.
+ *
+ * `createdAt` è l'ora del server senza fuso: mostrata così com'è, un
+ * partecipante all'estero leggeva un'ora sfasata di ore rispetto alla sua. Si
+ * parte quindi dall'istante assoluto e lo si converte nell'ora del dispositivo;
+ * il vecchio campo resta solo come ripiego se l'istante non arriva.
+ */
+function loggedTime(activity: Activity): string {
+  return localTimeOfInstant(activity.createdAtUtc) ?? dayjs(activity.createdAt).format('HH:mm');
 }
 
 /** Titolo dell'attività: il nome scritto dal partecipante, o la categoria. */

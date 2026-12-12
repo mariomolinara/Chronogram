@@ -487,7 +487,7 @@ class RepositoryQueriesIntegrationTest {
         String csv = adminService.exportActivitiesCsv(only(u2.getUserId()));
         String[] lines = csv.split("\r\n");
         assertThat(lines).hasSize(3);
-        assertThat(lines[0]).endsWith(",recurrence,start_time,end_time");
+        assertThat(lines[0]).endsWith(",recurrence,start_time,end_time,time_zone,created_at_utc,created_at_local");
         assertThat(lines[1]).startsWith(a3.getId() + "," + u2.getUserId() + ",2026-08-03,");
         assertThat(lines[2]).startsWith(a4.getId() + "," + u2.getUserId() + ",2026-09-10,");
 

@@ -1,5 +1,6 @@
 package it.unicas.chronogram.notification;
 
+import it.unicas.chronogram.common.TimeZones;
 import it.unicas.chronogram.common.exception.ApiExceptions.FeatureUnavailableException;
 import it.unicas.chronogram.domain.NotificationPreference;
 import it.unicas.chronogram.domain.PushSubscription;
@@ -99,6 +100,12 @@ public class NotificationService {
         preference.setIntervalMinutes(request.intervalMinutes());
         preference.setQuietHoursStart(request.quietHoursStart());
         preference.setQuietHoursEnd(request.quietHoursEnd());
+        // Only ever replaced by a valid zone: a client that sends none (or an
+        // odd one) must not erase the zone a newer client recorded.
+        String zone = TimeZones.normalizeZoneId(request.timeZone());
+        if (zone != null) {
+            preference.setTimeZone(zone);
+        }
         if (nowEnabled && !wasEnabled) {
             preference.setLastSentAt(now);
         }

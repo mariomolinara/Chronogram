@@ -451,12 +451,31 @@ email.
 ```
 activity_id, user_id, activity_date, activity_type,
 duration_mins, pleasantness, location, cost_euro, created_at,
-activity_name, details, recurrence, start_time, end_time
+activity_name, details, recurrence, start_time, end_time,
+time_zone, created_at_utc, created_at_local
 ```
 
 `start_time` and `end_time` are the participant's local times; they are empty for
 activities logged before they were introduced (3 December 2026) and for those
 entered from an app version that predates them.
+
+**Time zones.** `created_at` is when the entry was saved, on the **server's**
+clock (Italian time), as it has always been: it is not the participant's time,
+and it carries no time zone. Three columns, added in December 2026,
+make it usable for participants in other countries:
+
+- `time_zone`: the time zone of the participant's device when the entry was
+  logged, as an IANA name (`Europe/Rome`, `Asia/Kolkata`). It is also the clock
+  `start_time` and `end_time` were read on.
+- `created_at_utc`: the same moment as `created_at`, as an absolute instant in
+  UTC (`2026-12-08T17:57:19Z`). Always filled.
+- `created_at_local`: the same moment on the **participant's** clock
+  (`2026-12-08T23:27:19` for a participant in India).
+
+`time_zone` and `created_at_local` are empty for entries logged before the zone
+was recorded and for those coming from an app version that does not send it
+(Android app up to 1.2). They are never estimated: an empty cell means "not
+known", and for those rows only `created_at` / `created_at_utc` are available.
 
 `activity_name` and `details` are the free text typed by the participant;
 `recurrence` is `R` (routinary) or `E` (exceptional). These three columns are

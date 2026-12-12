@@ -4,12 +4,14 @@ import {
   addMinutesToTime,
   computeSpan,
   dateOf,
+  deviceTimeZone,
   endsOnLaterDay,
   formatDuration,
   formatTimeRange,
   isFutureDate,
   isValidDate,
   isValidTime,
+  localTimeOfInstant,
   minutesBetween,
   suggestedStartTime,
   timeOf,
@@ -155,5 +157,40 @@ describe('suggestedStartTime', () => {
     ], '2026-12-03')).toBeNull()
     expect(suggestedStartTime([{ endTime: null }], '2026-12-03')).toBeNull()
     expect(suggestedStartTime([], '2026-12-03')).toBeNull()
+  })
+})
+
+describe('ora di registrazione sul fuso del dispositivo', () => {
+  // Gli istanti si costruiscono da un'ora LOCALE (`new Date(anno, mese, ...)`)
+  // e si convertono in ISO: così l'atteso non dipende dal fuso della macchina
+  // che esegue i test.
+  const instantAt = (hour: number, minute: number) =>
+      new Date(2026, 11, 8, hour, minute, 19).toISOString()
+
+  test('un istante UTC diventa l\'ora del dispositivo', () => {
+    expect(localTimeOfInstant(instantAt(23, 27))).toBe('23:27')
+    expect(localTimeOfInstant(instantAt(0, 5))).toBe('00:05')
+  })
+
+  test('un offset esplicito indica lo stesso istante di Z', () => {
+    expect(localTimeOfInstant('2026-12-08T23:27:19+05:30'))
+        .toBe(localTimeOfInstant('2026-12-08T17:57:19Z'))
+  })
+
+  test('rifiuta un date-time senza fuso: sarebbe letto come locale e mostrato sbagliato', () => {
+    expect(localTimeOfInstant('2026-12-08T18:57:19')).toBeNull()
+    expect(localTimeOfInstant('2026-12-08')).toBeNull()
+    expect(localTimeOfInstant('non una data')).toBeNull()
+    expect(localTimeOfInstant('')).toBeNull()
+    expect(localTimeOfInstant(null)).toBeNull()
+    expect(localTimeOfInstant(undefined)).toBeNull()
+  })
+
+  test('la zona del dispositivo è un identificativo IANA', () => {
+    const zone = deviceTimeZone()
+
+    expect(zone).toBeTruthy()
+    // "Europe/Rome", "Asia/Kolkata", oppure "UTC" sulle macchine di CI.
+    expect(zone).toMatch(/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+)*$/)
   })
 })

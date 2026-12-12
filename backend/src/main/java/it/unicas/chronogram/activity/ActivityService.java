@@ -1,6 +1,7 @@
 package it.unicas.chronogram.activity;
 
 import it.unicas.chronogram.activity.dto.*;
+import it.unicas.chronogram.common.TimeZones;
 import it.unicas.chronogram.common.exception.ApiExceptions.ResourceNotFoundException;
 import it.unicas.chronogram.common.exception.ApiExceptions.ValidationException;
 import it.unicas.chronogram.domain.Activity;
@@ -16,6 +17,7 @@ import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.format.DateTimeParseException;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -60,7 +62,10 @@ public class ActivityService {
         Activity activity = new Activity();
         activity.setUserId(userId);
         activity.setActivityType(type);
-        activity.setActivityDate(LocalDate.now());
+        // "Today" on the participant's clock when the device zone is known:
+        // near midnight the server's day can be the wrong one for them.
+        String zone = TimeZones.normalizeZoneId(req.timeZone());
+        activity.setActivityDate(zone != null ? LocalDate.now(ZoneId.of(zone)) : LocalDate.now());
         activity.setDurationMins(req.durationMins());
         // Times, when sent, override the two lines above: they are the better
         // source for both the duration and the day the activity belongs to.
@@ -71,6 +76,9 @@ public class ActivityService {
         activity.setName(trimToNull(req.name()));
         activity.setDetails(trimToNull(req.details()));
         activity.setRecurrence(normalizeRecurrence(req.recurrence()));
+        // Recorded at creation only: an edit made later, possibly from another
+        // zone, must not rewrite where the participant was when they logged it.
+        activity.setTimeZone(zone);
         activity.setCreatedAt(now);
         activity.setUpdatedAt(now);
 

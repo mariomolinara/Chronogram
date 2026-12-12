@@ -246,7 +246,7 @@ describe('service worker e base path', () => {
 describe('INTERVAL_OPTIONS', () => {
   test('le cadenze proposte sono quelle del contratto, in ordine crescente', () => {
     expect(INTERVAL_OPTIONS.map((option) => option.minutes))
-        .toEqual([15, 30, 60, 120, 240, 480, 1440])
+        .toEqual([15, 30, 60, 120, 180, 240, 480, 1440])
   })
 })
 
@@ -486,7 +486,10 @@ describe('usePushNotifications - salvataggio preferenze', () => {
       pushEnabled: true,
       intervalMinutes: 30,
       quietHoursStart: 23,
-      quietHoursEnd: 7
+      quietHoursEnd: 7,
+      // Il fuso del dispositivo accompagna ogni salvataggio: è su quell'orologio
+      // che il backend deve leggere la fascia di silenzio.
+      timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone
     })
     expect(push.preferences.value.intervalMinutes).toBe(30)
   })

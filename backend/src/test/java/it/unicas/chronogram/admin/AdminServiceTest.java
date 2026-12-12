@@ -33,8 +33,10 @@ import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.Optional;
 
@@ -173,9 +175,11 @@ class AdminServiceTest {
         // Regression: the participant's own name / notes / recurrence used to be
         // missing from the export (they were never stored). Appended last, so the
         // position of the original columns is unchanged.
-        // start_time / end_time come after them, empty for a duration-only activity.
-        assertThat(lines[0]).endsWith("created_at,activity_name,details,recurrence,start_time,end_time");
-        assertThat(lines[1]).endsWith(",\"Dinner, with friends\",\"He said \"\"great\"\"\",E,,");
+        // start_time / end_time come after them, empty for a duration-only activity;
+        // then the time-zone columns, empty too for a row with no zone or timestamp.
+        assertThat(lines[0]).endsWith("created_at,activity_name,details,recurrence,start_time,end_time,"
+                + "time_zone,created_at_utc,created_at_local");
+        assertThat(lines[1]).endsWith(",\"Dinner, with friends\",\"He said \"\"great\"\"\",E,,,,,");
     }
 
     @Test
@@ -318,11 +322,11 @@ class AdminServiceTest {
 
         assertThat(header).isEqualTo("activity_id,user_id,activity_date,activity_type,duration_mins,"
                 + "pleasantness,location,cost_euro,created_at,activity_name,details,recurrence,"
-                + "start_time,end_time");
+                + "start_time,end_time,time_zone,created_at_utc,created_at_local");
     }
 
     @Test
-    void activityCsvWritesStartAndEndTimeAsTheLastTwoColumns() {
+    void activityCsvWritesStartAndEndTimeAfterTheOriginalColumns() {
         Activity a = activity(9, 42);
         a.setStartTime(LocalDateTime.of(2026, 8, 1, 22, 30));
         a.setEndTime(LocalDateTime.of(2026, 8, 2, 0, 15));
@@ -330,7 +334,39 @@ class AdminServiceTest {
 
         String row = adminService.exportActivitiesCsv(ActivityFilter.none()).split("\r\n")[1];
 
-        assertThat(row).endsWith(",Sleep,,,2026-08-01T22:30,2026-08-02T00:15");
+        // No zone on this row: time_zone and created_at_local stay empty, while
+        // created_at_utc is always there (it only needs the server's own zone).
+        assertThat(row).contains(",Sleep,,,2026-08-01T22:30,2026-08-02T00:15,,");
+        assertThat(row).endsWith("Z,");
+    }
+
+    @Test
+    void activityCsvConvertsCreatedAtToTheParticipantsClock() {
+        // 8 December, 17:57:19 UTC: 18:57 in Rome, 23:27 in India. Built from the
+        // instant so the test does not depend on the zone of the machine running it.
+        Instant loggedAt = Instant.parse("2026-12-08T17:57:19Z");
+        Activity a = activity(9, 42);
+        a.setCreatedAt(LocalDateTime.ofInstant(loggedAt, ZoneId.systemDefault()));
+        a.setTimeZone("Asia/Kolkata");
+        when(activityRepository.findAll(anySpec(), any(Sort.class))).thenReturn(List.of(a));
+
+        String row = adminService.exportActivitiesCsv(ActivityFilter.none()).split("\r\n")[1];
+
+        assertThat(row).endsWith(",Asia/Kolkata,2026-12-08T17:57:19Z,2026-12-08T23:27:19");
+    }
+
+    @Test
+    void activityCsvLeavesTheLocalTimeEmptyWhenTheZoneIsUnknown() {
+        Activity a = activity(9, 42);
+        a.setCreatedAt(LocalDateTime.ofInstant(Instant.parse("2026-12-08T17:57:19Z"), ZoneId.systemDefault()));
+        a.setTimeZone("Not/AZone");
+        when(activityRepository.findAll(anySpec(), any(Sort.class))).thenReturn(List.of(a));
+
+        String row = adminService.exportActivitiesCsv(ActivityFilter.none()).split("\r\n")[1];
+
+        // Never a guessed conversion: the stored text is exported as it is, the
+        // converted time is left empty.
+        assertThat(row).endsWith(",Not/AZone,2026-12-08T17:57:19Z,");
     }
 
     @Test

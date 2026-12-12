@@ -236,7 +236,8 @@ class AdminControllerTest {
                 9, 42, LocalDate.of(2026, 8, 1),
                 LocalDateTime.of(2026, 8, 1, 22, 30), LocalDateTime.of(2026, 8, 2, 0, 15), 105,
                 8, "Sleep/Rest", "Sleep", "Long night", "R", 1, "Home", "0.00",
-                LocalDateTime.of(2026, 8, 2, 7, 0));
+                LocalDateTime.of(2026, 8, 2, 7, 0),
+                "Asia/Kolkata", "2026-08-02T05:00:00Z", LocalDateTime.of(2026, 8, 2, 10, 30));
         return new AdminActivityPageResponse(List.of(item), 0, 50, 1, 1,
                 new AdminActivityPageResponse.Summary(1, 1, 105, "0.00", 1.0));
     }

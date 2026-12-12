@@ -471,12 +471,32 @@ non con l'email.
 ```
 activity_id, user_id, activity_date, activity_type,
 duration_mins, pleasantness, location, cost_euro, created_at,
-activity_name, details, recurrence, start_time, end_time
+activity_name, details, recurrence, start_time, end_time,
+time_zone, created_at_utc, created_at_local
 ```
 
 `start_time` ed `end_time` sono gli orari locali del partecipante; sono vuoti per
 le attività registrate prima della loro introduzione (3 dicembre 2026) e per
 quelle inserite da una versione dell'app precedente.
+
+**Fusi orari.** `created_at` è il momento in cui la voce è stata salvata,
+sull'orologio del **server** (ora italiana), come è sempre stato: non è l'ora
+del partecipante e non porta con sé alcun fuso. Tre colonne, aggiunte
+a dicembre 2026, lo rendono utilizzabile per i partecipanti in altri paesi:
+
+- `time_zone`: il fuso orario del dispositivo del partecipante al momento della
+  registrazione, come nome IANA (`Europe/Rome`, `Asia/Kolkata`). È anche
+  l'orologio su cui sono stati letti `start_time` ed `end_time`.
+- `created_at_utc`: lo stesso momento di `created_at`, come istante assoluto in
+  UTC (`2026-12-08T17:57:19Z`). Sempre compilata.
+- `created_at_local`: lo stesso momento sull'orologio del **partecipante**
+  (`2026-12-08T23:27:19` per un partecipante in India).
+
+`time_zone` e `created_at_local` sono vuote per le voci registrate prima che il
+fuso venisse salvato e per quelle inserite da una versione dell'app che non lo
+invia (app Android fino alla 1.2). Non vengono mai stimate: una cella vuota
+significa "non noto", e per quelle righe sono disponibili solo `created_at` e
+`created_at_utc`.
 
 `activity_name` e `details` sono il testo libero scritto dal partecipante;
 `recurrence` vale `R` (routinaria) o `E` (eccezionale). Queste tre colonne sono

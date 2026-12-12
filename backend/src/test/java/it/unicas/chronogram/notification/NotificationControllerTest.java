@@ -125,7 +125,7 @@ class NotificationControllerTest {
                 .andExpect(jsonPath("$.data.configured").value(false))
                 .andExpect(jsonPath("$.data.vapidPublicKey").value(org.hamcrest.Matchers.nullValue()))
                 .andExpect(jsonPath("$.data.preferences.pushEnabled").value(false))
-                .andExpect(jsonPath("$.data.preferences.intervalMinutes").value(60))
+                .andExpect(jsonPath("$.data.preferences.intervalMinutes").value(180))
                 .andExpect(jsonPath("$.data.preferences.quietHoursStart").value(22))
                 .andExpect(jsonPath("$.data.preferences.quietHoursEnd").value(8))
                 .andExpect(jsonPath("$.data.subscriptionCount").value(0));

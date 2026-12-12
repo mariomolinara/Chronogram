@@ -39,9 +39,13 @@ public class NotificationPreference {
      */
     public static final ZoneId ZONE = ZoneId.of("Europe/Rome");
 
-    /** Default cadence, in minutes, for a user who has not chosen one. */
-    public static final int DEFAULT_INTERVAL_MINUTES = 60;
-    /** Default silent window: 22:00 until 08:00, Europe/Rome. */
+    /**
+     * Default gap, in minutes, for a user who has not chosen one: a reminder
+     * after three hours with no new entry, the threshold asked for by the
+     * researchers running the diary study.
+     */
+    public static final int DEFAULT_INTERVAL_MINUTES = 180;
+    /** Default silent window: 22:00 until 08:00, on the user's clock when known. */
     public static final int DEFAULT_QUIET_HOURS_START = 22;
     public static final int DEFAULT_QUIET_HOURS_END = 8;
 
@@ -75,6 +79,16 @@ public class NotificationPreference {
     private Integer quietHoursEnd = DEFAULT_QUIET_HOURS_END;
 
     /**
+     * IANA zone of the device that last saved these settings, or {@code null}
+     * when no client ever sent one. The silent window is the user's own "do not
+     * wake me" and has to be read on their clock, not the server's: see
+     * {@code NotificationScheduler} for which zone wins when several are known.
+     * The timestamps on this row stay in {@link #ZONE} regardless.
+     */
+    @Column(name = "time_zone", length = 64)
+    private String timeZone;
+
+    /**
      * When the scheduler last sent a reminder to this user, or {@code null} if it
      * never did - which makes the user due at once, hence the stamp applied when
      * the reminders are switched on.
@@ -106,8 +120,31 @@ public class NotificationPreference {
     }
 
     /**
+     * Whether a reminder is owed at {@code now} given when the user last logged
+     * an activity: {@link #isDueAt(LocalDateTime)} holds <em>and</em> a full
+     * interval has passed with no new entry.
+     *
+     * <p>This is what makes the reminder gap-based. A participant who keeps
+     * their diary up to date is never interrupted; one who stops logging hears
+     * about it once the gap reaches the interval, and again every interval
+     * after that for as long as nothing is logged. {@code lastLoggedAt} must be
+     * expressed in {@link #ZONE}, like {@code now}; {@code null} means the user
+     * has never logged anything, which counts as a gap.
+     */
+    public boolean isDueAt(LocalDateTime now, LocalDateTime lastLoggedAt) {
+        if (!isDueAt(now)) {
+            return false;
+        }
+        return lastLoggedAt == null
+                || !lastLoggedAt.plusMinutes(intervalMinutes).isAfter(now);
+    }
+
+    /**
      * Whether {@code now} falls inside the silent window, the window being
      * half-open on the hour: {@code [start, end)}.
+     *
+     * <p>{@code now} must be the current time <em>on the user's clock</em>: the
+     * caller converts it, this method only compares hours.
      *
      * <p>Handles the wrap-around case that is also the default - 22 to 8 covers
      * 22:00-23:59 <em>and</em> 00:00-07:59 - and treats a zero-length window

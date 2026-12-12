@@ -67,7 +67,7 @@ class ActivityControllerTest {
         return new ActivityResponse(
                 100, LocalDate.of(2026, 7, 31), 60, 2, "Office", "12.50",
                 55, 3, null, null, "Work", "Working", true, false,
-                "Team meeting", "Weekly sync", "R", null, null);
+                "Team meeting", "Weekly sync", "R", null, null, null, null);
     }
 
     private String json(Object body) throws Exception {
@@ -205,7 +205,8 @@ class ActivityControllerTest {
                 100, LocalDate.of(2026, 12, 3), 60, 2, "Office", "12.50",
                 55, 3, LocalDateTime.of(2026, 12, 3, 11, 5, 0), null, "Work", "Working", true, false,
                 "Team meeting", "Weekly sync", "R",
-                LocalDateTime.of(2026, 12, 3, 10, 0), LocalDateTime.of(2026, 12, 3, 11, 0));
+                LocalDateTime.of(2026, 12, 3, 10, 0), LocalDateTime.of(2026, 12, 3, 11, 0),
+                "Asia/Kolkata", "2026-12-03T10:05:00Z");
     }
 
     @Test
@@ -222,7 +223,10 @@ class ActivityControllerTest {
                 // Serialised as ISO strings, like createdAt - not as [y,m,d,h,m] arrays.
                 .andExpect(jsonPath("$.data.startTime").value("2026-12-03T10:00:00"))
                 .andExpect(jsonPath("$.data.endTime").value("2026-12-03T11:00:00"))
-                .andExpect(jsonPath("$.data.createdAt").value("2026-12-03T11:05:00"));
+                .andExpect(jsonPath("$.data.createdAt").value("2026-12-03T11:05:00"))
+                // The absolute instant and the device zone travel next to it.
+                .andExpect(jsonPath("$.data.createdAtUtc").value("2026-12-03T10:05:00Z"))
+                .andExpect(jsonPath("$.data.timeZone").value("Asia/Kolkata"));
 
         ArgumentCaptor<CreateActivityRequest> captor = ArgumentCaptor.forClass(CreateActivityRequest.class);
         verify(activityService).create(eq(55), captor.capture());

@@ -16,6 +16,13 @@ import { Capacitor } from '@capacitor/core';
  * web, quindi il backend non gli manda nulla: non serve nessun flag lato
  * server per evitare il doppio avviso.
  *
+ * I promemoria sono "a buco": devono arrivare solo dopo un periodo senza nuove
+ * registrazioni. Qui non serve nessun controllo sul diario: il batch parte
+ * sempre da "adesso + intervallo", e viene riscritto a ogni avvio dell'app e
+ * dopo ogni attività salvata (vedi `AddActivityPage`). Chi registra con
+ * regolarità sposta quindi in avanti il primo promemoria ogni volta, e non lo
+ * vede mai; chi smette lo riceve dopo un intervallo, e poi a ogni intervallo.
+ *
  * Il plugin viene importato SOLO dinamicamente e solo nei rami nativi
  * (`await import(...)`): così il bundle web non lo carica e la build web non
  * dipende dal runtime nativo.
@@ -23,7 +30,11 @@ import { Capacitor } from '@capacitor/core';
 
 /** Configurazione dei promemoria, sottoinsieme delle preferenze del backend. */
 export interface ReminderSchedule {
-  /** Distanza fra due promemoria, in minuti (15, 30, 60, 120, 240, 480, 1440). */
+  /**
+   * Minuti senza nuove registrazioni dopo i quali arriva il promemoria, e
+   * distanza fra un promemoria e il successivo (15, 30, 60, 120, 180, 240, 480,
+   * 1440).
+   */
   intervalMinutes: number;
   /** Ora (0-23) in cui inizia il silenzio, oppure null se non impostato. */
   quietHoursStart: number | null;
@@ -74,7 +85,7 @@ const TEST_NOTIFICATION_ID = REMINDER_ID_BASE + 199;
 
 /** Testi del promemoria; uguali a quelli che il backend manda via Web Push. */
 const REMINDER_TITLE = 'Chronogram';
-const REMINDER_BODY = 'Time to log your activities';
+const REMINDER_BODY = 'No activity has been recorded for a while. Did you forget to add something?';
 
 /** Canale Android dedicato: permette all'utente di silenziare solo questi. */
 const CHANNEL_ID = 'chronogram-reminders';

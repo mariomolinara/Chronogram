@@ -198,6 +198,44 @@ export function formatTimeRange(start: string | null | undefined, end: string | 
     return from && to ? `${from}–${to}` : '';
 }
 
+/* ──────────────────────── istanti e fuso del dispositivo ───────────────────── */
+
+const INSTANT_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:\d{2})$/;
+
+/**
+ * Zona IANA del dispositivo (`"Asia/Kolkata"`), o null se non è leggibile.
+ *
+ * Viene inviata al backend insieme a ogni nuova attività: dice su quale
+ * orologio sono stati letti gli orari d'inizio e fine, e permette di mostrare
+ * l'ora di registrazione nell'ora del partecipante invece che in quella del
+ * server.
+ */
+export function deviceTimeZone(): string | null {
+    try {
+        const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        return typeof zone === 'string' && zone.length > 0 ? zone : null;
+    } catch (error) {
+        return null;
+    }
+}
+
+/**
+ * `HH:mm` sull'orologio del dispositivo di un ISTANTE assoluto, o null.
+ *
+ * È l'unica funzione del modulo che passa da `Date`, ed è voluto: qui il
+ * valore non è un orario "da parete" ma un istante con il suo fuso
+ * (`2026-12-08T17:57:19Z`), e convertirlo nell'ora locale è esattamente quello
+ * che serve. Per questo accetta SOLO stringhe con `Z` o con un offset
+ * esplicito: un date-time senza fuso verrebbe interpretato come locale e
+ * restituito tale e quale, nascondendo l'errore.
+ */
+export function localTimeOfInstant(instant: string | null | undefined): string | null {
+    if (!instant || !INSTANT_PATTERN.test(instant)) return null;
+    const date = new Date(instant);
+    if (Number.isNaN(date.getTime())) return null;
+    return `${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
+
 /* ─────────────────────────── precompilazione inizio ────────────────────────── */
 
 /**

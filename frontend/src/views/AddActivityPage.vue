@@ -517,9 +517,10 @@ import FormLegend from '@/components/FormLegend.vue';
 import { useActivityStore } from '@/store/activityStore';
 import { PLEASANTNESS_MIN, PLEASANTNESS_MAX, formatPleasantness } from '@/constants/pleasantness';
 import {
-  addDays, addMinutesToTime, computeSpan, dateOf, formatDuration, isFutureDate,
+  addDays, addMinutesToTime, computeSpan, dateOf, deviceTimeZone, formatDuration, isFutureDate,
   isValidDate, isValidTime, suggestedStartTime, timeOf, todayIso
 } from '@/composables/useActivityTime';
+import { syncLocalRemindersFromBackend } from '@/composables/usePushNotifications';
 
 type Location = 'home' | 'work' | 'outside' | 'other';
 
@@ -553,6 +554,8 @@ interface ActivityPayload {
   durationMins: number | null;
   startTime?: string;
   endTime?: string;
+  /** Zona IANA del dispositivo; solo in creazione (vedi `buildPayload`). */
+  timeZone?: string;
   formVersion: number;
 }
 
@@ -1058,6 +1061,13 @@ function buildPayload(): ActivityPayload {
     payload.endTime = current.endTime;
     payload.durationMins = current.durationMins;
   }
+  // Il fuso si dichiara solo quando l'attività nasce: è "dove si trovava il
+  // partecipante quando l'ha registrata", e una modifica fatta più tardi da un
+  // altro fuso non deve riscriverlo (il backend in modifica lo ignora comunque).
+  const zone = deviceTimeZone();
+  if (!isEdit.value && zone) {
+    payload.timeZone = zone;
+  }
   return payload;
 }
 
@@ -1087,6 +1097,15 @@ async function saveActivity() {
 
     const activityStore = useActivityStore();
     activityStore.needsRefresh = true;
+
+    // Promemoria "a buco" sull'app Android: una nuova registrazione fa
+    // ripartire il conto, quindi il batch locale va riscritto da adesso. Solo
+    // in creazione (correggere una voce non è "aver registrato qualcosa"), non
+    // atteso e senza errori a schermo: il salvataggio è già riuscito. Sul web è
+    // un no-op, lì il conto lo tiene il backend.
+    if (!isEdit.value) {
+      void syncLocalRemindersFromBackend();
+    }
 
     setTimeout(() => router.push('/home'), 1500);
 

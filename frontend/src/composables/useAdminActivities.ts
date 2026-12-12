@@ -29,7 +29,14 @@ export interface AdminActivity {
     location: string | null;
     /** Decimale come stringa, null se assente. */
     costEuro: string | null;
+    /** Ora del server, senza fuso. */
     createdAt: string | null;
+    /** Zona IANA del dispositivo del partecipante; null sulle attività precedenti. */
+    timeZone: string | null;
+    /** `createdAt` come istante assoluto (`...Z`). */
+    createdAtUtc: string | null;
+    /** `createdAt` sull'orologio del partecipante; null se `timeZone` manca. */
+    createdAtLocal: string | null;
 }
 
 /** Totali sull'INTERO insieme filtrato, non sulla pagina. */
